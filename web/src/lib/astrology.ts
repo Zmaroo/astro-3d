@@ -142,6 +142,12 @@ function getZodiacSign(lon: number) {
     };
 }
 
+function normalizeChartDegrees(degree: number): number {
+    const normalized = normalizeDegrees(degree);
+    // Use positive zero for whole turns and values that round to 360°.
+    return normalized === 0 || normalized === 360 ? 0 : normalized;
+}
+
 function getAspect(lon1: number, lon2: number): AspectData | null {
     let diff = Math.abs(lon1 - lon2);
     if (diff > 180) diff = 360 - diff;
@@ -173,13 +179,13 @@ export function computeChart(input: { date: Date; lat: number; lon: number }): C
     for (const name of Object.keys(planets) as PlanetName[]) {
         const vector = planets[name];
         // The scene stores ecliptic X and Y in its X and negative Z axes.
-        longitudes[name] = normalizeDegrees(radToDeg(Math.atan2(-vector.z, vector.x)));
+        longitudes[name] = radToDeg(Math.atan2(-vector.z, vector.x));
     }
     const cusps = getHouseCusps(toJulianDay(input.date), input.lat, input.lon);
     return chartFromPositions(longitudes, cusps);
 }
 
-/** Apply the chart display's sign, house, and aspect rules to ecliptic positions. */
+/** Apply the chart display's sign, house, and aspect rules after wrapping positions into [0, 360). */
 export function chartFromPositions(
     longitudes: Readonly<Record<PlanetName, number>>,
     cusps: readonly number[],
@@ -187,13 +193,14 @@ export function chartFromPositions(
     if (cusps.length !== 12) {
         throw new RangeError("A chart requires twelve house cusps.");
     }
-    const houses = cusps.map((degree, index): HouseData => ({
-        number: index + 1,
-        degree,
-        sign: getZodiacSign(degree).sign,
-    }));
-    const planetData = (Object.keys(longitudes) as PlanetName[]).map((name): PlanetData => {
-        const lon = longitudes[name];
+    const houses = cusps.map((cusp, index): HouseData => {
+        const degree = normalizeChartDegrees(cusp);
+        return { number: index + 1, degree, sign: getZodiacSign(degree).sign };
+    });
+    const planetPositions = Object.entries(longitudes).map(
+        ([name, degree]) => [name, normalizeChartDegrees(degree)] as const,
+    );
+    const planetData = planetPositions.map(([name, lon]): PlanetData => {
         const zodiac = getZodiacSign(lon);
         return {
             name,
@@ -232,13 +239,14 @@ export function chartFromPositions(
 
     // 4. Aspects
     const aspects: AspectData[] = [];
+    const normalizedLongitudes = Object.fromEntries(planetPositions);
     // Main planets: Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn
     const relevant = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"] as const;
     for (let i = 0; i < relevant.length; i++) {
         for (let j = i + 1; j < relevant.length; j++) {
             const p1 = relevant[i];
             const p2 = relevant[j];
-            const asp = getAspect(longitudes[p1], longitudes[p2]);
+            const asp = getAspect(normalizedLongitudes[p1], normalizedLongitudes[p2]);
             if (asp) {
                 asp.planet1 = p1;
                 asp.planet2 = p2;
