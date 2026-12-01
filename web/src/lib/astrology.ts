@@ -1,6 +1,5 @@
-import * as THREE from "three";
-import { normalizeDegrees, radToDeg, degToRad, getLST, getGST, toJulianDay } from "./time";
-import { getPlanetEci, getAllPlanetsEci, PlanetName } from "./ephemeris";
+import { normalizeDegrees, radToDeg, degToRad, getLST, toJulianDay } from "./time";
+import { getAllPlanetsEci, type PlanetName } from "./ephemeris";
 
 export const ZODIAC_SIGNS = [
     "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
@@ -53,7 +52,7 @@ const EPSILON = 23.4392911;
  * Based on standard formulas. Using an iterative approach or rigorous formula where possible.
  * MVP: Computing ASC and MC accurately, then using a method to approximate Placidus cusps or standard algo.
  */
-function getHouses(jd: number, lat: number, lon: number): HouseData[] {
+function getHouseCusps(jd: number, lat: number, lon: number): number[] {
     const ramc = getLST(jd, lon);
     const eps = degToRad(EPSILON);
     const latRad = degToRad(lat);
@@ -76,7 +75,7 @@ function getHouses(jd: number, lat: number, lon: number): HouseData[] {
     // So we calculate the Ecliptic Longitude corresponding to RA = RAMC, Dec = whatever.
     // Formula: tan(MC) = tan(RAMC) / cos(eps)
     const mcRad = Math.atan2(Math.sin(degToRad(ramc)), Math.cos(degToRad(ramc)) * Math.cos(eps));
-    let mc = normalizeDegrees(radToDeg(mcRad));
+    const mc = normalizeDegrees(radToDeg(mcRad));
     // Local implementation sometimes needs adjustment if MC is in wrong quadrant relative to RAMC?
     // atan2 handles quadrants for (y, x). The formula assumes standard mapping.
     // Check: if RAMC=0 (Aries), MC=0. Correct.
@@ -132,15 +131,7 @@ function getHouses(jd: number, lat: number, lon: number): HouseData[] {
     cusps[8] = normalizeDegrees(cusps[2] + 180);
     cusps[9] = normalizeDegrees(cusps[3] + 180);
 
-    const houses: HouseData[] = [];
-    for (let i = 1; i <= 12; i++) {
-        houses.push({
-            number: i,
-            degree: cusps[i],
-            sign: ZODIAC_SIGNS[Math.floor(cusps[i] / 30)]
-        });
-    }
-    return houses;
+    return cusps.slice(1);
 }
 
 function getZodiacSign(lon: number) {
@@ -177,69 +168,43 @@ function getAspect(lon1: number, lon2: number): AspectData | null {
 }
 
 export function computeChart(input: { date: Date; lat: number; lon: number }): ChartResult {
-    const jd = (input.date.getTime() / 86400000) + 2440587.5;
+    const planets = getAllPlanetsEci(input.date);
+    const longitudes = {} as Record<PlanetName, number>;
+    for (const name of Object.keys(planets) as PlanetName[]) {
+        const vector = planets[name];
+        // The scene stores ecliptic X and Y in its X and negative Z axes.
+        longitudes[name] = normalizeDegrees(radToDeg(Math.atan2(-vector.z, vector.x)));
+    }
+    const cusps = getHouseCusps(toJulianDay(input.date), input.lat, input.lon);
+    return chartFromPositions(longitudes, cusps);
+}
 
-    // 1. Get Planets (ECI)
-    const planetsVec = getAllPlanetsEci(input.date);
-
-    // 2. Convert to Ecliptic Longitude
-    // Our ECI: X=Aries, Y=North(Ecliptic), Z=-90.
-    // BUT in ephemeris.ts I mapped:
-    // x_ecl, z_ecl (north), -y_ecl
-    // So:
-    // x = x_ecl
-    // y = north (z_ecl)
-    // z = -y_ecl
-    // Ecliptic Longitude is atan2(y_ecl, x_ecl).
-    // x_ecl = x
-    // y_ecl = -z (Wait from ephemeris: return Vector3(x_ecl, z_ecl, -y_ecl))
-    // v.x = x_ecl
-    // v.y = z_ecl (North)
-    // v.z = -y_ecl
-    // So y_ecl = -v.z
-
-    const planetData: PlanetData[] = [];
-    const pNames = Object.keys(planetsVec) as PlanetName[];
-
-    const planetLons: Record<string, number> = {};
-
-    for (const name of pNames) {
-        const v = planetsVec[name];
-        // Project to ecliptic plane (ignore Y in ThreeJS which is North)
-        // ThreeJS vector: x, y, z.
-        // In ephemeris we returned (x_ecl, z_ecl, -y_ecl). 
-        // Usually Y is UP in ThreeJS. x_ecl, z_ecl(up), -y_ecl(depth).
-        // Let's re-read ephemeris:
-        // return new THREE.Vector3(x_ecl, z_ecl, -y_ecl);
-        // x component = x_ecl.
-        // y component = z_ecl (North).
-        // z component = -y_ecl.
-        // Longitude = atan2(y_ecl, x_ecl).
-        // y_ecl = -z component.
-
-        // Note: atan2(y, x).
-        const y_ecl = -v.z;
-        const x_ecl = v.x;
-        let lon = radToDeg(Math.atan2(y_ecl, x_ecl));
-        lon = normalizeDegrees(lon);
-
-        planetLons[name] = lon;
-
-        const zs = getZodiacSign(lon);
-
-        planetData.push({
+/** Apply the chart display's sign, house, and aspect rules to ecliptic positions. */
+export function chartFromPositions(
+    longitudes: Readonly<Record<PlanetName, number>>,
+    cusps: readonly number[],
+): ChartResult {
+    if (cusps.length !== 12) {
+        throw new RangeError("A chart requires twelve house cusps.");
+    }
+    const houses = cusps.map((degree, index): HouseData => ({
+        number: index + 1,
+        degree,
+        sign: getZodiacSign(degree).sign,
+    }));
+    const planetData = (Object.keys(longitudes) as PlanetName[]).map((name): PlanetData => {
+        const lon = longitudes[name];
+        const zodiac = getZodiacSign(lon);
+        return {
             name,
             lon,
-            lat: 0, // Simplified
+            lat: 0,
             speed: 0,
-            sign: zs.sign,
-            signDegree: zs.degree,
-            house: 0 // to fill
-        });
-    }
-
-    // 3. Houses
-    const houses = getHouses(jd, input.lat, input.lon);
+            sign: zodiac.sign,
+            signDegree: zodiac.degree,
+            house: 0,
+        };
+    });
 
     // Assign houses to planets
     for (const p of planetData) {
@@ -268,12 +233,12 @@ export function computeChart(input: { date: Date; lat: number; lon: number }): C
     // 4. Aspects
     const aspects: AspectData[] = [];
     // Main planets: Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn
-    const relevant = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"];
+    const relevant = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"] as const;
     for (let i = 0; i < relevant.length; i++) {
         for (let j = i + 1; j < relevant.length; j++) {
             const p1 = relevant[i];
             const p2 = relevant[j];
-            const asp = getAspect(planetLons[p1], planetLons[p2]);
+            const asp = getAspect(longitudes[p1], longitudes[p2]);
             if (asp) {
                 asp.planet1 = p1;
                 asp.planet2 = p2;
