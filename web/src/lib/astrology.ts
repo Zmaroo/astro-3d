@@ -1,5 +1,7 @@
 import { normalizeDegrees, radToDeg, degToRad, getLST, toJulianDay } from "./time";
 import { getAllPlanetsEci, type PlanetName } from "./ephemeris";
+import type { NatalLunarNodes } from "./natalChart";
+import { ASTEROID_NAMES, type AsteroidName, type AsteroidPositions, type NatalAsteroidPosition } from "./asteroids";
 
 export const ZODIAC_SIGNS = [
     "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
@@ -42,7 +44,15 @@ export interface ChartResult {
     aspects: AspectData[];
     ascendant: number;
     midheaven: number;
+    lunarNodes?: {
+        model: NatalLunarNodes["model"];
+        north: ChartPosition;
+        south: ChartPosition;
+    };
+    asteroids?: (ChartPosition & { name: AsteroidName; speed: number })[];
 }
+
+type ChartPosition = Pick<PlanetData, "lon" | "sign" | "signDegree" | "house">;
 
 // Obliquity of the ecliptic (J2000 approx)
 const EPSILON = 23.4392911;
@@ -190,6 +200,8 @@ export function chartFromPositions(
     longitudes: Readonly<Record<PlanetName, number>>,
     cusps: readonly number[],
     angles?: Pick<ChartResult, "ascendant" | "midheaven">,
+    lunarNodes?: NatalLunarNodes,
+    asteroids?: AsteroidPositions<NatalAsteroidPosition>,
 ): ChartResult {
     if (cusps.length !== 12) {
         throw new RangeError("A chart requires twelve house cusps.");
@@ -201,18 +213,6 @@ export function chartFromPositions(
     const planetPositions = Object.entries(longitudes).map(
         ([name, degree]) => [name, normalizeChartDegrees(degree)] as const,
     );
-    const planetData = planetPositions.map(([name, lon]): PlanetData => {
-        const zodiac = getZodiacSign(lon);
-        return {
-            name,
-            lon,
-            lat: 0,
-            speed: 0,
-            sign: zodiac.sign,
-            signDegree: zodiac.degree,
-            house: 0,
-        };
-    });
 
     let increases = 0;
     let decreases = 0;
@@ -226,8 +226,8 @@ export function chartFromPositions(
     const direction = increases === 1 && decreases === houses.length - 1 ? -1 : 1;
 
     // Project both cusp orders onto increasing intervals, keeping house numbers.
-    for (const p of planetData) {
-        const longitude = direction * p.lon;
+    function houseFor(lon: number): number {
+        const longitude = direction * lon;
         for (let i = 0; i < houses.length; i++) {
             const start = direction * houses[i].degree;
             const end = direction * houses[(i + 1) % houses.length].degree;
@@ -236,11 +236,23 @@ export function chartFromPositions(
                 : longitude >= start || longitude < end;
 
             if (inHouse) {
-                p.house = houses[i].number;
-                break;
+                return houses[i].number;
             }
         }
+        return 0;
     }
+
+    function projectPosition(lon: number): ChartPosition {
+        const zodiac = getZodiacSign(lon);
+        return { lon, sign: zodiac.sign, signDegree: zodiac.degree, house: houseFor(lon) };
+    }
+
+    const planetData = planetPositions.map(([name, lon]): PlanetData => ({
+        name,
+        ...projectPosition(lon),
+        lat: 0,
+        speed: 0,
+    }));
 
     // 4. Aspects
     const aspects: AspectData[] = [];
@@ -263,11 +275,26 @@ export function chartFromPositions(
     // Sort aspects by orb (tightest first)
     aspects.sort((a, b) => a.orb - b.orb);
 
-    return {
+    const chart: ChartResult = {
         planets: planetData,
         houses,
         aspects,
         ascendant: angles ? normalizeChartDegrees(angles.ascendant) : houses[0].degree,
         midheaven: angles ? normalizeChartDegrees(angles.midheaven) : houses[9].degree
     };
+    if (lunarNodes) {
+        chart.lunarNodes = {
+            model: lunarNodes.model,
+            north: projectPosition(normalizeChartDegrees(lunarNodes.north)),
+            south: projectPosition(normalizeChartDegrees(lunarNodes.south)),
+        };
+    }
+    if (asteroids) {
+        chart.asteroids = ASTEROID_NAMES.flatMap((name) => {
+            const position = asteroids[name];
+            if (!position) return [];
+            return [{ name, speed: position.speed, ...projectPosition(normalizeChartDegrees(position.longitude)) }];
+        });
+    }
+    return chart;
 }

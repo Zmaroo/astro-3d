@@ -50,7 +50,9 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.12.0");
+    assert.equal(wholeSign.response.engineVersion, "0.15.0");
+    assert.equal(Object.hasOwn(wholeSign.response, "lunarNodes"), false);
+    assert.equal(Object.hasOwn(wholeSign.response, "asteroids"), false);
     assert.equal(wholeSign.response.timePolicy, "utc-to-tt");
     assert.equal(wholeSign.response.houseSystem, "whole-sign");
     assert.equal(wholeSign.response.houseCusps[0] % 30, 0);
@@ -58,6 +60,73 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.notEqual(wholeSign.response.midheaven, wholeSign.response.houseCusps[9]);
     assert.ok(Math.abs(wholeSign.response.ascendant - placidus.response.ascendant) < 1e-9);
     assert.ok(Math.abs(wholeSign.response.midheaven - placidus.response.midheaven) < 1e-9);
+});
+
+test("The natal endpoint returns only the selected lunar node pair", async () => {
+    const input = { instant, ...denver, houseSystem: "placidus" };
+    const [off, mean, truth] = await Promise.all([
+        natalRequest("chart", input),
+        natalRequest("chart", { ...input, lunarNodes: "mean" }),
+        natalRequest("chart", { ...input, lunarNodes: "true" }),
+    ]);
+    assert.equal(off.status, 200);
+    assert.equal(Object.hasOwn(off.response, "lunarNodes"), false);
+
+    for (const [model, chart] of [["mean", mean], ["true", truth]]) {
+        assert.equal(chart.status, 200);
+        const { lunarNodes, ...otherChartFields } = chart.response;
+        assert.deepEqual(otherChartFields, off.response);
+        assert.equal(lunarNodes.model, model);
+        assert.ok(lunarNodes.north >= 0 && lunarNodes.north < 360);
+        assert.ok(lunarNodes.south >= 0 && lunarNodes.south < 360);
+        assert.ok(Math.abs(lunarNodes.south - (lunarNodes.north + 180) % 360) < 1e-9);
+    }
+    assert.notEqual(mean.response.lunarNodes.north, truth.response.lunarNodes.north);
+
+    const invalid = await natalRequest("chart", { ...input, lunarNodes: "both" });
+    assert.equal(invalid.status, 422);
+    assert.equal(invalid.response.code, "invalid_lunar_nodes");
+});
+
+test("Asteroid batches and optional natal points agree on configured bodies", async () => {
+    const names = ["Ceres", "Pallas", "Juno", "Vesta"];
+    const batchInput = { start: instant, stepHours: 6, count: 3 };
+    const batch = await natalRequest("asteroid-positions", batchInput);
+    assert.equal(batch.status, 200);
+    const { positions, ...times } = batch.response;
+    assert.deepEqual(times, batchInput);
+    const configured = Object.keys(positions);
+    for (const name of configured) {
+        assert.ok(names.includes(name));
+        assert.equal(positions[name].length, batchInput.count);
+        for (const sample of positions[name]) {
+            assert.equal(sample.length, 3);
+            assert.ok(sample.every(Number.isFinite));
+        }
+        assert.notDeepEqual(positions[name][0], positions[name][1]);
+    }
+
+    const input = { instant, ...denver, houseSystem: "placidus" };
+    const selected = ["Ceres", "Vesta"];
+    const [off, on] = await Promise.all([
+        natalRequest("chart", input),
+        natalRequest("chart", { ...input, asteroids: selected }),
+    ]);
+    assert.equal(off.status, 200);
+    assert.equal(on.status, 200);
+    const { asteroids, unavailableAsteroids, ...otherChartFields } = on.response;
+    assert.deepEqual(otherChartFields, off.response);
+    assert.deepEqual(Object.keys(asteroids), selected.filter((name) => configured.includes(name)));
+    assert.deepEqual(unavailableAsteroids, selected.filter((name) => !configured.includes(name)));
+    for (const { longitude, speed } of Object.values(asteroids)) {
+        assert.ok(longitude >= 0 && longitude < 360);
+        assert.ok(Number.isFinite(speed));
+    }
+    const earlier = await natalRequest("chart", { ...input, instant: "1800-07-12T12:00:00Z", asteroids: selected });
+    assert.equal(earlier.status, 200);
+    assert.deepEqual(earlier.response.asteroids, {});
+    assert.deepEqual(earlier.response.unavailableAsteroids, selected);
+    assert.equal(Object.keys(earlier.response.longitudes).length, 10);
 });
 
 test("The natal endpoint preserves the archived clockwise polar cusps", async () => {

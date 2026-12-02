@@ -1,4 +1,5 @@
 import type { PlanetName } from "./ephemeris";
+import type { AsteroidName, AsteroidPositions, NatalAsteroidPosition } from "./asteroids";
 
 export const HOUSE_SYSTEMS = [
     { id: "placidus", label: "Placidus" },
@@ -14,6 +15,18 @@ export type HouseSystem = typeof HOUSE_SYSTEMS[number]["id"];
 
 export function isHouseSystem(value: unknown): value is HouseSystem {
     return HOUSE_SYSTEMS.some(({ id }) => id === value);
+}
+
+export type LunarNodeModel = "mean" | "true";
+
+export function isLunarNodeModel(value: unknown): value is LunarNodeModel {
+    return value === "mean" || value === "true";
+}
+
+export interface NatalLunarNodes {
+    model: LunarNodeModel;
+    north: number;
+    south: number;
 }
 
 export type TimeOccurrence = "earlier" | "later";
@@ -37,6 +50,9 @@ export interface NatalChartResponse {
     houseCusps: number[];
     ascendant: number;
     midheaven: number;
+    lunarNodes?: NatalLunarNodes;
+    asteroids?: AsteroidPositions<NatalAsteroidPosition>;
+    unavailableAsteroids?: AsteroidName[];
     engineVersion: string;
     deltaTSeconds: number;
     timePolicy: "utc-to-tt" | "civil-time-as-ut1";

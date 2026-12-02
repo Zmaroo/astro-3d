@@ -1,11 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type AsteroidName } from "@/lib/asteroids";
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
-import { HOUSE_SYSTEMS, isHouseSystem, type HouseSystem, type NatalApiError, type NatalChartResponse } from "@/lib/natalChart";
+import {
+    HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel,
+    type HouseSystem, type LunarNodeModel, type NatalApiError, type NatalChartResponse,
+} from "@/lib/natalChart";
 
 interface NatalChartInput {
     instant: string;
@@ -13,6 +18,8 @@ interface NatalChartInput {
     latitude: number;
     longitude: number;
     houseSystem: HouseSystem;
+    lunarNodes?: LunarNodeModel;
+    asteroids: AsteroidName[];
 }
 
 type LoadState =
@@ -31,12 +38,12 @@ function isTimeZone(timeZone: string) {
     }
 }
 
-function editChartLink(values: Record<string, string | null>) {
+function editChartLink(values: Record<string, string | null>, asteroids: readonly AsteroidName[]) {
     const params = new URLSearchParams();
     for (const [name, value] of Object.entries(values)) {
         if (value !== null) params.set(name, value);
     }
-    const query = params.toString();
+    const query = appendAsteroids(params, asteroids).toString();
     return query ? `/chart?${query}` : "/chart";
 }
 
@@ -106,8 +113,11 @@ function ChartResultContent() {
     const lat = params.get("lat");
     const lon = params.get("lon");
     const houseSystem = params.get("house");
+    const nodes = params.get("nodes");
+    const asteroids = selectedAsteroidNames(params);
     const legacyDate = params.get("date");
-    const editHref = editChartLink({ date: legacyDate, tz: timeZone, lat, lon, house: houseSystem });
+    const editValues = { tz: timeZone, lat, lon, house: houseSystem, nodes };
+    const editHref = editChartLink({ date: legacyDate, ...editValues }, asteroids);
 
     if (!instant && legacyDate) {
         return <ChartError message="This link needs a birthplace time zone. Open the birth details and choose the zone to calculate the chart." editHref={editHref} />;
@@ -122,17 +132,25 @@ function ChartResultContent() {
     ) {
         return <ChartError message="This link is missing valid birth details. Check the birth time, time zone, coordinates, and house system." editHref={editHref} />;
     }
+    if (nodes !== null && !isLunarNodeModel(nodes)) {
+        return (
+            <ChartError
+                message="This link has an invalid lunar node setting. Choose Off, Mean, or True in the birth details."
+                editHref={editChartLink({ date: localDateTime(instant, timeZone), ...editValues, nodes: null }, asteroids)}
+            />
+        );
+    }
 
     return (
         <NatalChart
-            key={JSON.stringify([instant, timeZone, latitude, longitude, houseSystem])}
-            input={{ instant, timeZone, latitude, longitude, houseSystem }}
+            key={JSON.stringify([instant, timeZone, latitude, longitude, houseSystem, nodes, asteroids])}
+            input={{ instant, timeZone, latitude, longitude, houseSystem, lunarNodes: nodes ?? undefined, asteroids }}
         />
     );
 }
 
 function NatalChart({ input }: { input: NatalChartInput }) {
-    const { instant, timeZone, latitude, longitude, houseSystem } = input;
+    const { instant, timeZone, latitude, longitude, houseSystem, lunarNodes, asteroids } = input;
     const [load, setLoad] = useState<LoadState>({ status: "loading" });
     const [shareStatus, setShareStatus] = useState("");
 
@@ -143,7 +161,10 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                 const result = await fetch("/api/natal/chart", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ instant, latitude, longitude, houseSystem }),
+                    body: JSON.stringify({
+                        instant, latitude, longitude, houseSystem, lunarNodes,
+                        ...(asteroids.length ? { asteroids } : {}),
+                    }),
                     signal: controller.signal,
                 });
                 const data: NatalChartResponse | NatalApiError = await result.json();
@@ -152,12 +173,16 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                     setLoad({ status: "error", error: data });
                     return;
                 }
-                if (!result.ok) throw new Error("Unexpected natal chart response");
+                if (!result.ok || data.lunarNodes?.model !== lunarNodes) {
+                    throw new Error("Unexpected natal chart response");
+                }
                 const { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune } = data.longitudes;
                 const chart = chartFromPositions(
                     { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune },
                     data.houseCusps,
                     { ascendant: data.ascendant, midheaven: data.midheaven },
+                    data.lunarNodes,
+                    data.asteroids,
                 );
                 setLoad({ status: "ready", response: data, chart });
             } catch {
@@ -171,7 +196,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
         }
         void fetchChart();
         return () => controller.abort();
-    }, [instant, latitude, longitude, houseSystem]);
+    }, [instant, latitude, longitude, houseSystem, lunarNodes, asteroids]);
 
     const handleShare = async () => {
         try {
@@ -185,12 +210,15 @@ function NatalChart({ input }: { input: NatalChartInput }) {
     if (load.status === "loading") return <ChartLoading />;
     if (load.status === "error") {
         const place = { tz: timeZone, lat: String(latitude), lon: String(longitude) };
-        const editHref = editChartLink({ date: localDateTime(instant, timeZone), ...place, house: houseSystem });
+        const editHref = editChartLink({
+            date: localDateTime(instant, timeZone), ...place, house: houseSystem, nodes: lunarNodes ?? null,
+        }, asteroids);
+        const nodeParams: Record<string, string> = lunarNodes ? { nodes: lunarNodes } : {};
         const alternatives = load.error.code === "house_unavailable"
             ? HOUSE_SYSTEMS.filter(({ id }) => id !== houseSystem && (id === "porphyry" || id === "whole-sign"))
                 .map(({ id, label }) => ({
                     label: `Use ${label}`,
-                    href: `/chart/result?${new URLSearchParams({ instant, ...place, house: id })}`,
+                    href: `/chart/result?${appendAsteroids(new URLSearchParams({ instant, ...place, house: id, ...nodeParams }), asteroids)}`,
                 }))
             : [];
         return <ChartError message={load.error.message} editHref={editHref} alternatives={alternatives} />;
@@ -204,6 +232,9 @@ function NatalChart({ input }: { input: NatalChartInput }) {
     const midheaven = getZodiacSign(chart.midheaven);
     const risingInterp = getSignInterpretation(rising.sign);
     const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === response.houseSystem)?.label;
+    const nodePlacements = chart.lunarNodes;
+    const asteroidPlacements = chart.asteroids ?? [];
+    const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
 
     return (
         <div className="min-h-screen bg-black text-white p-4 md:p-12 overflow-y-auto">
@@ -301,6 +332,80 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                                 </tbody>
                             </table>
                         </div>
+
+                        {nodePlacements && (
+                            <div className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
+                                <h2 id="lunar-nodes-heading" className="text-xs font-bold uppercase tracking-widest text-neutral-500 mb-4">
+                                    {nodePlacements.model === "mean" ? "Mean Lunar Nodes" : "True Lunar Nodes"}
+                                </h2>
+                                <table aria-labelledby="lunar-nodes-heading" className="w-full text-sm">
+                                    <thead>
+                                        <tr className="text-left text-neutral-500 border-b border-white/10">
+                                            <th scope="col" className="pb-2">Node</th>
+                                            <th scope="col" className="pb-2">Sign</th>
+                                            <th scope="col" className="pb-2 text-right">Degree</th>
+                                            <th scope="col" className="pb-2 text-right">House</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/5">
+                                        {(["north", "south"] as const).map((direction) => {
+                                            const node = nodePlacements[direction];
+                                            return (
+                                                <tr key={direction}>
+                                                    <th scope="row" className="py-2 text-left text-neutral-300 font-medium">
+                                                        {direction === "north" ? "North Node" : "South Node"}
+                                                    </th>
+                                                    <td className="py-2 text-neutral-400">{node.sign}</td>
+                                                    <td className="py-2 text-neutral-500 text-right font-mono">
+                                                        {(Math.floor(node.signDegree * 100) / 100).toFixed(2)}°
+                                                    </td>
+                                                    <td className="py-2 text-neutral-500 text-right">{node.house}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+
+                        {asteroids.length > 0 && (
+                            <section className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
+                                <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-4">
+                                    Asteroids
+                                </h2>
+                                {asteroidPlacements.length > 0 && (
+                                    <ul className="divide-y divide-white/10" aria-label="Asteroid placements">
+                                        {asteroidPlacements.map((asteroid) => (
+                                            <li key={asteroid.name} className="flex items-center gap-3 py-2 text-sm">
+                                                <Image
+                                                    src={asteroidAsset(asteroid.name, "webp")}
+                                                    alt=""
+                                                    width={44}
+                                                    height={44}
+                                                    className="size-11 rounded-lg object-cover"
+                                                    unoptimized
+                                                />
+                                                <div className="grow">
+                                                    <div className="font-semibold text-neutral-200">{asteroid.name}</div>
+                                                    <div className="text-neutral-400">
+                                                        {asteroid.sign} {(Math.floor(asteroid.signDegree * 100) / 100).toFixed(2)}°
+                                                    </div>
+                                                </div>
+                                                <div className="text-right text-neutral-400">
+                                                    <div>House {asteroid.house}</div>
+                                                    {asteroid.speed < 0 && <div className="text-purple-200">Retrograde</div>}
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {unavailableAsteroids.length > 0 && (
+                                    <p className="mt-3 text-sm text-neutral-400">
+                                        Positions unavailable for {unavailableAsteroids.join(", ")} in this chart.
+                                    </p>
+                                )}
+                            </section>
+                        )}
 
                         <div className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
                             <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-500 mb-4">Houses ({houseLabel})</h2>

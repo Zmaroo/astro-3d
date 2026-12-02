@@ -3,8 +3,10 @@
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
+from math import atan2, degrees, isfinite
+from pathlib import Path
 from threading import Thread
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -13,7 +15,14 @@ from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
 
-from ephemeris_service.server import NatalServer, RequestError, resolve_time
+from ephemeris_service.server import (
+    ASTEROID_KERNEL_SHA256,
+    UTC_TIMESCALE,
+    NatalServer,
+    RequestError,
+    _asteroid_kernel_paths,
+    resolve_time,
+)
 
 
 class ResolveTimeTest(TestCase):
@@ -89,11 +98,15 @@ class ResolveTimeTest(TestCase):
     os.environ.get("CHART_EPHEMERIS_KERNEL"),
     "Provide the pinned DE440 kernel to test HTTP charts.",
 )
-class ChartServiceTest(TestCase):
+class RunningChartServiceTest(TestCase):
+    asteroid_paths: dict[str, Path] = {}
+
     @classmethod
     def setUpClass(cls):
         cls.engine = cls.enterClassContext(
-            Ephemeris(os.environ["CHART_EPHEMERIS_KERNEL"])
+            Ephemeris(
+                os.environ["CHART_EPHEMERIS_KERNEL"], asteroid_kernels=cls.asteroid_paths
+            )
         )
         cls.server = cls.enterClassContext(NatalServer(("127.0.0.1", 0), cls.engine))
         thread = Thread(target=cls.server.serve_forever)
@@ -115,6 +128,8 @@ class ChartServiceTest(TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             return response.status, json.load(response)
 
+
+class ChartServiceTest(RunningChartServiceTest):
     def test_whole_sign_uses_engine_angles(self):
         status, birth = self._post(
             "resolve-time",
@@ -134,10 +149,45 @@ class ChartServiceTest(TestCase):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
+        self.assertEqual(chart["engineVersion"], "0.15.0")
         self.assertEqual(len(chart["longitudes"]), 10)
         self.assertEqual(len(chart["houseCusps"]), 12)
+        self.assertNotIn("lunarNodes", chart)
+        self.assertNotIn("asteroids", chart)
         self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
         self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
+
+    def test_opt_in_node_models_use_the_resolved_birth_instant(self):
+        instant = "2000-01-15T19:00:00Z"
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        payload = {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+        }
+        longitudes = {}
+        for model in ("mean", "true"):
+            with self.subTest(model=model):
+                status, chart = self._post("chart", {**payload, "lunarNodes": model})
+                self.assertEqual(status, HTTPStatus.OK)
+                reference = self.engine.calculate_julian_date(
+                    float(epoch.whole),
+                    40.7,
+                    -105.1,
+                    scale="tt",
+                    fraction=float(epoch.tt_fraction),
+                    house_system="whole-sign",
+                    lunar_nodes=model,
+                )
+                pair = chart["lunarNodes"]
+                self.assertEqual(
+                    pair, {"model": model, **reference.lunar_node_longitudes[model]}
+                )
+                self.assertAlmostEqual((pair["south"] - pair["north"]) % 360, 180)
+                self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+                longitudes[model] = pair["north"]
+        self.assertNotAlmostEqual(longitudes["mean"], longitudes["true"])
 
     def test_pre_1972_preserves_the_documented_ut1_approximation(self):
         instant = "1900-01-01T00:00:00Z"
@@ -148,15 +198,24 @@ class ChartServiceTest(TestCase):
                 "latitude": 40,
                 "longitude": 0,
                 "houseSystem": "porphyry",
+                "lunarNodes": "true",
             },
         )
         reference = self.engine.calculate(
-            datetime.fromisoformat(instant), 40, 0, house_system="porphyry"
+            datetime.fromisoformat(instant),
+            40,
+            0,
+            house_system="porphyry",
+            lunar_nodes="true",
         )
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
         self.assertEqual(chart["longitudes"], reference.planet_longitudes)
         self.assertEqual(chart["houseCusps"], reference.house_cusps)
+        self.assertEqual(
+            chart["lunarNodes"],
+            {"model": "true", **reference.lunar_node_longitudes["true"]},
+        )
 
     def test_clockwise_systems_and_unavailable_polar_system(self):
         polar = {"instant": "2055-05-11T04:00:00Z", "latitude": 80, "longitude": 0}
@@ -188,8 +247,135 @@ class ChartServiceTest(TestCase):
             ({"latitude": True}, "invalid_latitude"),
             ({"longitude": 181}, "invalid_longitude"),
             ({"instant": "1530-01-01T00:00:00Z"}, "date_out_of_range"),
+            ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
+            ({"lunarNodes": None}, "invalid_lunar_nodes"),
+            ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),
+            ({"asteroids": ["Mars"]}, "invalid_asteroids"),
+            ({"asteroids": ["Ceres", "Ceres"]}, "invalid_asteroids"),
+            ({"asteroids": [{}]}, "invalid_asteroids"),
+            ({"asteroids": "Ceres"}, "invalid_asteroids"),
         ):
-            with self.subTest(code=code):
+            with self.subTest(payload=delta, code=code):
                 status, error = self._post("chart", {**payload, **delta})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)
+
+    def test_lacking_asteroid_kernels_does_not_remove_the_natal_chart(self):
+        payload = {
+            "instant": "2000-01-01T00:00:00Z",
+            "latitude": 40,
+            "longitude": 0,
+            "houseSystem": "porphyry",
+        }
+        status, chart = self._post("chart", {**payload, "asteroids": ["Ceres", "Vesta"]})
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(chart.pop("asteroids"), {})
+        self.assertEqual(chart.pop("unavailableAsteroids"), ["Ceres", "Vesta"])
+        self.assertEqual(self._post("chart", {**payload, "asteroids": []}), (status, chart))
+
+    def test_batch_requires_bounded_whole_hour_samples(self):
+        payload = {"start": "2000-01-01T00:00:00Z", "stepHours": 12, "count": 2}
+        self.assertEqual(
+            self._post("asteroid-positions", payload),
+            (HTTPStatus.OK, {**payload, "positions": {}}),
+        )
+        for invalid in (
+            {"start": "2000-01-01"},
+            {"start": "9999-12-31T23:00:00Z"},
+            {"stepHours": True},
+            {"stepHours": 0},
+            {"stepHours": 25},
+            {"count": 1},
+            {"count": 65},
+        ):
+            with self.subTest(invalid=invalid):
+                status, error = self._post("asteroid-positions", {**payload, **invalid})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_asteroid_batch")
+
+
+@skipUnless(
+    os.environ.get("CHART_EPHEMERIS_KERNEL") and os.environ.get("CHART_EPHEMERIS_ASTEROID_DIR"),
+    "Provide the pinned DE440 and asteroid BSP files to exercise their HTTP output.",
+)
+class ConfiguredAsteroidServiceTest(RunningChartServiceTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.asteroid_paths = _asteroid_kernel_paths(os.environ["CHART_EPHEMERIS_ASTEROID_DIR"])
+        super().setUpClass()
+
+    def test_natal_asteroids_match_the_engine_and_are_optional(self):
+        instant = "2000-01-15T19:00:00Z"
+        names = ["Pallas", "Juno"]
+        payload = {"instant": instant, "latitude": 40, "longitude": 0, "houseSystem": "equal"}
+        status, chart = self._post("chart", {**payload, "asteroids": names})
+        self.assertEqual(status, HTTPStatus.OK)
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        reference = self.engine.calculate_julian_date(
+            float(epoch.whole),
+            40,
+            0,
+            scale="tt",
+            fraction=float(epoch.tt_fraction),
+            house_system="equal",
+            asteroid_names=names,
+            include_speeds=True,
+        )
+        self.assertEqual(
+            chart.pop("asteroids"),
+            {
+                name: {
+                    "longitude": reference.asteroid_longitudes[name],
+                    "speed": reference.asteroid_longitude_speeds[name],
+                }
+                for name in names
+            },
+        )
+        self.assertEqual(chart.pop("unavailableAsteroids"), [])
+        self.assertEqual(self._post("chart", payload), (status, chart))
+
+        status, earlier = self._post(
+            "chart", {**payload, "instant": "1800-01-01T12:00:00Z", "asteroids": names}
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(earlier["asteroids"], {})
+        self.assertEqual(earlier["unavailableAsteroids"], names)
+        self.assertEqual(len(earlier["longitudes"]), 10)
+
+    def test_batch_matches_geometric_longitudes_at_each_sample_instant(self):
+        start = "2000-01-15T19:00:00Z"
+        payload = {"start": start, "stepHours": 6, "count": 3}
+        status, batch = self._post("asteroid-positions", payload)
+        self.assertEqual(status, HTTPStatus.OK)
+        positions = batch.pop("positions")
+        self.assertEqual(batch, payload)
+        self.assertEqual(set(positions), set(ASTEROID_KERNEL_SHA256))
+        for index in range(3):
+            instant = datetime.fromisoformat(start) + timedelta(hours=6 * index)
+            epoch = UTC_TIMESCALE.from_datetime(instant)
+            reference = self.engine.calculate_julian_date(
+                float(epoch.whole),
+                0,
+                0,
+                scale="tt",
+                fraction=float(epoch.tt_fraction),
+                position_mode="geometric",
+            )
+            for name, samples in positions.items():
+                self.assertEqual(len(samples), 3)
+                x, y, z = samples[index]
+                self.assertTrue(all(map(isfinite, (x, y, z))))
+                self.assertAlmostEqual(
+                    degrees(atan2(y, x)) % 360, reference.asteroid_longitudes[name], places=10
+                )
+
+    def test_batch_handles_individual_historical_coverage_misses(self):
+        status, batch = self._post(
+            "asteroid-positions",
+            {"start": "1899-12-14T12:00:00Z", "stepHours": 24, "count": 2},
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(set(batch["positions"]), set(ASTEROID_KERNEL_SHA256))
+        for before, after in batch["positions"].values():
+            self.assertIsNone(before)
+            self.assertEqual(len(after), 3)

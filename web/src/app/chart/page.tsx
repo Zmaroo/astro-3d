@@ -4,8 +4,9 @@ import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { ASTEROID_NAMES, appendAsteroids, selectedAsteroidNames, type AsteroidName } from "@/lib/asteroids";
 import {
-    HOUSE_SYSTEMS, isHouseSystem, type BirthTimeChoice, type TimeOccurrence,
+    HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel, type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
 const inputClass = "w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500";
@@ -26,6 +27,11 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [lon, setLon] = useState(params.get("lon") ?? "");
     const requestedHouse = params.get("house") ?? "";
     const [house, setHouse] = useState(isHouseSystem(requestedHouse) ? requestedHouse : "placidus");
+    const requestedNodes = params.get("nodes");
+    const [nodes, setNodes] = useState<LunarNodeModel | "">(
+        isLunarNodeModel(requestedNodes) ? requestedNodes : "",
+    );
+    const [asteroids, setAsteroids] = useState<AsteroidName[]>(() => selectedAsteroidNames(params));
     const [timeZones, setTimeZones] = useState(["UTC"]);
     const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
     const [occurrence, setOccurrence] = useState<TimeOccurrence>();
@@ -92,7 +98,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 lon: String(longitude),
                 house,
             });
-            router.push(`/chart/result?${query}`);
+            if (nodes) query.set("nodes", nodes);
+            router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
         } catch {
             setError("Could not reach the chart service. Try again in a moment.");
         } finally {
@@ -220,6 +227,58 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         {HOUSE_SYSTEMS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                     </select>
                 </div>
+
+                <div>
+                    <label htmlFor="birth-lunar-nodes" className={labelClass}>Lunar nodes (optional)</label>
+                    <select
+                        id="birth-lunar-nodes"
+                        name="nodes"
+                        value={nodes}
+                        onChange={(event) => {
+                            const selected = event.target.value;
+                            setNodes(isLunarNodeModel(selected) ? selected : "");
+                        }}
+                        className={inputClass}
+                    >
+                        <option value="">Off</option>
+                        <option value="mean">Mean nodes</option>
+                        <option value="true">True nodes</option>
+                    </select>
+                    <details className="mt-2 text-sm text-neutral-400">
+                        <summary className="cursor-pointer rounded text-purple-300 hover:text-purple-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-400">
+                            What are lunar nodes?
+                        </summary>
+                        <div className="mt-2 space-y-2">
+                            <p>The North and South Nodes are opposite points where the Moon&apos;s orbit crosses the plane of Earth&apos;s orbit.</p>
+                            <p><strong className="text-neutral-200">Mean nodes</strong> smooth out short-term changes in the Moon&apos;s orbit.</p>
+                            <p><strong className="text-neutral-200">True nodes</strong> use the Moon&apos;s orbital plane at the time of birth.</p>
+                        </div>
+                    </details>
+                </div>
+
+                <fieldset>
+                    <legend className={labelClass}>Asteroids (optional)</legend>
+                    <div className="grid grid-cols-2 gap-2">
+                        {ASTEROID_NAMES.map((name) => (
+                            <label key={name} className="flex cursor-pointer items-center gap-2 rounded border border-neutral-700 bg-black px-3 py-2 text-sm">
+                                <input
+                                    type="checkbox"
+                                    name="asteroid"
+                                    value={name}
+                                    checked={asteroids.includes(name)}
+                                    onChange={(event) => {
+                                        const { checked } = event.target;
+                                        setAsteroids((selected) => ASTEROID_NAMES.filter(
+                                            (candidate) => candidate === name ? checked : selected.includes(candidate),
+                                        ));
+                                    }}
+                                    className="accent-purple-500"
+                                />
+                                {name}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
 
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
                 <button
