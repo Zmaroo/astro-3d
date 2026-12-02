@@ -10,11 +10,14 @@ import { getPlanetEci } from "@/lib/ephemeris";
 
 // Components
 import { Earth } from "@/components/scene/Earth";
+import { AsteroidBodies, AsteroidOverlayControls, useAsteroidPositions } from "@/components/scene/Asteroids";
 import { LunarNodes } from "@/components/scene/LunarNodes";
 import { ObjectLabel } from "@/components/scene/ObjectLabel";
 import { Planets } from "@/components/scene/Planets";
 import { ZodiacRing } from "@/components/scene/ZodiacRing";
 import { StarField } from "@/components/scene/StarField";
+import type { AsteroidName, AsteroidPositions } from "@/lib/asteroids";
+import type { AsteroidVector } from "@/lib/asteroidScene";
 
 function Moon({ simDate }: { simDate: Date }) {
     // Moon is small enough to keep here or extract if needed.
@@ -87,7 +90,13 @@ function MoonWithLogic({ simDate }: { simDate: Date }) {
     );
 }
 
-function SceneContent({ simDate }: { simDate: Date }) {
+function SceneContent({ simDate, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure }: {
+    simDate: Date;
+    asteroidPositions: AsteroidPositions<AsteroidVector>;
+    selectedAsteroid: AsteroidName | null;
+    onSelectAsteroid: (name: AsteroidName) => void;
+    onModelFailure: (name: AsteroidName) => void;
+}) {
     const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
 
     return (
@@ -104,6 +113,7 @@ function SceneContent({ simDate }: { simDate: Date }) {
             <Planets simDate={simDate} sunLightRef={sunLightRef} />
             <ZodiacRing />
             <LunarNodes simDate={simDate} />
+            <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
 
             <EffectComposer>
                 <Bloom intensity={0.22} luminanceThreshold={0.75} luminanceSmoothing={0.15} />
@@ -115,20 +125,52 @@ function SceneContent({ simDate }: { simDate: Date }) {
 
 export default function Scene() {
     const { simDate } = useTime();
+    const [showAsteroids, setShowAsteroids] = useState(false);
+    const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
+    const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
+    const asteroids = useAsteroidPositions(showAsteroids ? simDate.getTime() : null);
+
+    function toggleAsteroids() {
+        setShowAsteroids(!showAsteroids);
+        if (showAsteroids) setSelectedAsteroid(null);
+    }
+
+    function handleModelFailure(name: AsteroidName) {
+        setModelFailures((failed) => failed.includes(name) ? failed : [...failed, name]);
+    }
 
     return (
-        <div className="fixed inset-0">
-            <Canvas
-                shadows
-                camera={{ position: [0, 6, 12], fov: 45 }}
-                onCreated={({ gl }) => {
-                    gl.outputColorSpace = THREE.SRGBColorSpace;
-                    gl.toneMapping = THREE.ACESFilmicToneMapping;
-                    gl.toneMappingExposure = 1.15;
-                }}
-            >
-                <SceneContent simDate={simDate} />
-            </Canvas>
-        </div>
+        <>
+            <div className="fixed inset-0">
+                <Canvas
+                    shadows
+                    camera={{ position: [0, 6, 12], fov: 45 }}
+                    onCreated={({ gl }) => {
+                        gl.outputColorSpace = THREE.SRGBColorSpace;
+                        gl.toneMapping = THREE.ACESFilmicToneMapping;
+                        gl.toneMappingExposure = 1.15;
+                    }}
+                >
+                    <SceneContent
+                        simDate={simDate}
+                        asteroidPositions={asteroids.positions}
+                        selectedAsteroid={selectedAsteroid}
+                        onSelectAsteroid={setSelectedAsteroid}
+                        onModelFailure={handleModelFailure}
+                    />
+                </Canvas>
+            </div>
+            <AsteroidOverlayControls
+                enabled={showAsteroids}
+                selected={selectedAsteroid}
+                modelFailures={modelFailures}
+                onToggle={toggleAsteroids}
+                onSelect={setSelectedAsteroid}
+                onRetry={asteroids.retry}
+                positions={asteroids.positions}
+                pending={asteroids.pending}
+                failed={asteroids.failed}
+            />
+        </>
     );
 }

@@ -6,16 +6,9 @@ import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import { SCENE_CONFIG } from "@/lib/config";
 import { PlanetName, getPlanetEci } from "@/lib/ephemeris";
+import { getVisualPosition } from "@/lib/scenePosition";
 import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
-
-// Helper util (duplicated)
-function getVisualPosition(eci: THREE.Vector3): THREE.Vector3 {
-    const distAu = eci.length();
-    if (distAu < 0.01) return eci.multiplyScalar(200);
-    const visualDist = 18 * Math.sqrt(distAu);
-    return eci.clone().normalize().multiplyScalar(visualDist);
-}
 
 export function Planets({ simDate, sunLightRef }: { simDate: Date, sunLightRef: React.RefObject<THREE.DirectionalLight | null> }) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);

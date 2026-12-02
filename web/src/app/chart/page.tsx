@@ -4,6 +4,7 @@ import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { ASTEROID_NAMES, appendAsteroids, selectedAsteroidNames, type AsteroidName } from "@/lib/asteroids";
 import {
     HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel, type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
@@ -30,6 +31,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [nodes, setNodes] = useState<LunarNodeModel | "">(
         isLunarNodeModel(requestedNodes) ? requestedNodes : "",
     );
+    const [asteroids, setAsteroids] = useState<AsteroidName[]>(() => selectedAsteroidNames(params));
     const [timeZones, setTimeZones] = useState(["UTC"]);
     const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
     const [occurrence, setOccurrence] = useState<TimeOccurrence>();
@@ -97,7 +99,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 house,
             });
             if (nodes) query.set("nodes", nodes);
-            router.push(`/chart/result?${query}`);
+            router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
         } catch {
             setError("Could not reach the chart service. Try again in a moment.");
         } finally {
@@ -253,6 +255,30 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         </div>
                     </details>
                 </div>
+
+                <fieldset>
+                    <legend className={labelClass}>Asteroids (optional)</legend>
+                    <div className="grid grid-cols-2 gap-2">
+                        {ASTEROID_NAMES.map((name) => (
+                            <label key={name} className="flex cursor-pointer items-center gap-2 rounded border border-neutral-700 bg-black px-3 py-2 text-sm">
+                                <input
+                                    type="checkbox"
+                                    name="asteroid"
+                                    value={name}
+                                    checked={asteroids.includes(name)}
+                                    onChange={(event) => {
+                                        const { checked } = event.target;
+                                        setAsteroids((selected) => ASTEROID_NAMES.filter(
+                                            (candidate) => candidate === name ? checked : selected.includes(candidate),
+                                        ));
+                                    }}
+                                    className="accent-purple-500"
+                                />
+                                {name}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
 
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
                 <button

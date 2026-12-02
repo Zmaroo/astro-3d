@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Lock
 from typing import Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -20,11 +21,18 @@ from chart_ephemeris import (
     QuadrantHousesUnavailable,
 )
 from chart_ephemeris.engine import HouseSystem
+from chart_ephemeris.timescale import time_from_ut1
 from skyfield.api import load
 from skyfield.errors import EphemerisRangeError
 
-ENGINE_VERSION = "0.14.0"
+ENGINE_VERSION = "0.15.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
+ASTEROID_KERNEL_SHA256 = {
+    "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
+    "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
+    "Juno": "c12fbc3b1b52bfc9a915f03d0c6f437b9507d79d91eb2d5e55083bff264ba589",
+    "Vesta": "8d8b09d12f11a4b3d12a934cae9803f10c98a44bef16a9c5bbb02e7398d7b926",
+}
 HOUSE_SYSTEMS = (
     "placidus",
     "equal",
@@ -161,6 +169,25 @@ def _coordinate(value: object, name: str, limit: int) -> float:
     return float(value)
 
 
+def _requested_asteroids(payload: dict[str, object]) -> tuple[str, ...]:
+    if "asteroids" not in payload:
+        return ()
+    names = payload["asteroids"]
+    if (
+        not isinstance(names, list)
+        or len(names) > len(ASTEROID_KERNEL_SHA256)
+        or any(
+            not isinstance(name, str) or name not in ASTEROID_KERNEL_SHA256
+            for name in names
+        )
+        or len(set(names)) != len(names)
+    ):
+        raise _invalid(
+            "invalid_asteroids", "Choose any of Ceres, Pallas, Juno, and Vesta once each."
+        )
+    return tuple(names)
+
+
 def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, object]:
     raw_instant = payload.get("instant")
     if not isinstance(raw_instant, str) or not UTC_TIME.fullmatch(raw_instant):
@@ -182,6 +209,11 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
     if "lunarNodes" in payload and raw_nodes not in ("mean", "true"):
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
+    requested_asteroids = _requested_asteroids(payload)
+    configured_asteroids = engine.asteroid_kernel_paths
+    asteroid_names = tuple(
+        name for name in requested_asteroids if name in configured_asteroids
+    )
 
     try:
         if instant >= MODERN_UTC_START:
@@ -194,6 +226,9 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
                 fraction=float(epoch.tt_fraction),
                 house_system=house_system,
                 lunar_nodes=lunar_nodes,
+                asteroid_names=asteroid_names,
+                include_speeds=bool(asteroid_names),
+                skip_unavailable_asteroids=True,
             )
             time_policy = "utc-to-tt"
         else:
@@ -205,6 +240,9 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
                 longitude,
                 house_system=house_system,
                 lunar_nodes=lunar_nodes,
+                asteroid_names=asteroid_names,
+                include_speeds=bool(asteroid_names),
+                skip_unavailable_asteroids=True,
             )
             time_policy = "civil-time-as-ut1"
     except (
@@ -245,7 +283,80 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
             "north": pair["north"],
             "south": pair["south"],
         }
+    if requested_asteroids:
+        result["asteroids"] = {
+            name: {
+                "longitude": longitude,
+                "speed": chart.asteroid_longitude_speeds[name],
+            }
+            for name, longitude in chart.asteroid_longitudes.items()
+        }
+        result["unavailableAsteroids"] = [
+            name for name in requested_asteroids if name not in chart.asteroid_longitudes
+        ]
     return result
+
+
+def _batch_integer(
+    payload: dict[str, object], key: str, minimum: int, maximum: int
+) -> int:
+    value = payload.get(key)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not minimum <= value <= maximum
+    ):
+        raise _invalid(
+            "invalid_asteroid_batch", f"{key} must be an integer from {minimum} to {maximum}."
+        )
+    return value
+
+
+def _scene_tt_parts(instant: datetime) -> tuple[float, float]:
+    epoch = (
+        UTC_TIMESCALE.from_datetime(instant)
+        if instant >= MODERN_UTC_START
+        else time_from_ut1(instant)
+    )
+    return float(epoch.whole), float(epoch.tt_fraction)
+
+
+def calculate_asteroid_positions(
+    payload: dict[str, object], engine: Ephemeris
+) -> dict[str, object]:
+    raw_start = payload.get("start")
+    if not isinstance(raw_start, str) or not UTC_TIME.fullmatch(raw_start):
+        raise _invalid("invalid_asteroid_batch", "A UTC start instant is required.")
+    step_hours = _batch_integer(payload, "stepHours", 1, 24)
+    count = _batch_integer(payload, "count", 2, 64)
+    try:
+        start = datetime.fromisoformat(raw_start)
+        instants = [
+            start + timedelta(hours=index * step_hours) for index in range(count)
+        ]
+    except (ValueError, OverflowError) as exc:
+        raise _invalid(
+            "invalid_asteroid_batch", "The requested instants must be valid UTC dates."
+        ) from exc
+
+    try:
+        positions = engine.asteroid_positions_tt(
+            [_scene_tt_parts(instant) for instant in instants]
+        )
+    except RuntimeError as exc:
+        if not isinstance(exc.__cause__, EphemerisRangeError):
+            raise
+        raise _invalid(
+            "date_out_of_range",
+            "An animation sample is outside the supported JPL DE440 ephemeris range.",
+        ) from exc
+
+    return {
+        "start": _utc_string(start),
+        "stepHours": step_hours,
+        "count": count,
+        "positions": positions,
+    }
 
 
 class NatalServer(ThreadingHTTPServer):
@@ -328,6 +439,10 @@ class NatalHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with self.server.chart_lock:
                     result = calculate_chart(payload, self.server.engine)
+            elif self.path == "/asteroid-positions":
+                payload = self._read_json()
+                with self.server.chart_lock:
+                    result = calculate_asteroid_positions(payload, self.server.engine)
             else:
                 raise RequestError(
                     HTTPStatus.NOT_FOUND,
@@ -348,6 +463,21 @@ class NatalHandler(BaseHTTPRequestHandler):
             )
 
 
+def _asteroid_kernel_paths(directory: str | None) -> dict[str, Path]:
+    if directory is None:
+        return {}
+    root = Path(directory).expanduser()
+    if not root.is_dir():
+        raise SystemExit(
+            "Set CHART_EPHEMERIS_ASTEROID_DIR to a directory of pinned BSP files."
+        )
+    return {
+        name: path
+        for name in ASTEROID_KERNEL_SHA256
+        if (path := root / f"{name.lower()}.bsp").is_file()
+    }
+
+
 def main() -> None:
     if chart_ephemeris.__version__ != ENGINE_VERSION:
         raise SystemExit(
@@ -363,9 +493,17 @@ def main() -> None:
     host = os.environ.get("CHART_EPHEMERIS_HOST", "127.0.0.1")
     port = int(os.environ.get("CHART_EPHEMERIS_PORT", "8765"))
 
-    with Ephemeris(kernel) as engine:
+    asteroid_paths = _asteroid_kernel_paths(
+        os.environ.get("CHART_EPHEMERIS_ASTEROID_DIR")
+    )
+    with Ephemeris(kernel, asteroid_kernels=asteroid_paths) as engine:
         if engine.kernel_sha256 != DE440_SHA256:
             raise SystemExit("The JPL kernel does not match the pinned DE440 SHA-256.")
+        for name, digest in engine.asteroid_kernel_sha256.items():
+            if digest != ASTEROID_KERNEL_SHA256[name]:
+                raise SystemExit(
+                    f"The {name} kernel does not match the pinned JPL Horizons SHA-256."
+                )
         with NatalServer((host, port), engine) as server:
             print(
                 f"Natal chart service listening on {host}:{server.server_port}",

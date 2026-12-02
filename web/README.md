@@ -22,11 +22,11 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.14 wheel into a Python 3.12+ virtual environment. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package.
+From `web`, install the private Chart Ephemeris v0.15 wheel into a Python 3.12+ virtual environment. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install /path/to/chart_ephemeris-0.14.0-py3-none-any.whl
+.venv/bin/python -m pip install /path/to/chart_ephemeris-0.15.0-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -36,7 +36,24 @@ Enter the local birth time and the birthplace's IANA zone, such as `America/Denv
 
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
 
-With both services running, `npm test` exercises the natal routes, DST transitions, the engine's Ascendant and Midheaven, and the archived clockwise polar fixtures. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port.
+## Asteroids
+
+To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
+
+```bash
+.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.15.0-py3-none-any.whl[asteroids]"
+CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
+CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
+.venv/bin/python -m ephemeris_service.server
+```
+
+Select the bodies you want to add on the natal form. The natal API accepts those names in `asteroids` and returns their apparent geocentric longitude in degrees and signed speed in degrees per day. It reports requested bodies with missing coverage in `unavailableAsteroids`. The pinned files were benchmarked from 1900 through 2100. [Asteroid data and validation](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/README.md#asteroid-kernels-and-validation)
+
+The animation samples `POST /api/natal/asteroid-positions` with a UTC `start`, whole `stepHours` from 1 to 24, and a `count` from 2 to 64. Positions are grouped by body and ordered by time. Each position is a geometric Earth-centered vector in the true ecliptic and equinox of date, in astronomical units. Positive X points to the equinox, positive Y to longitude 90°, and positive Z to the north ecliptic pole. A `null` sample indicates missing coverage.
+
+Use the **Asteroids** control in the animated scene to enable the four moving bodies. Choose a name to inspect its portrait. The [asteroid source ledger](ASTEROID_ASSETS.md) records the model credits, rendering steps, and kernel inputs.
+
+With both services running, `npm test` exercises the natal routes, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
 
 ## Learn More
 

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Astro-3D asteroid portrait renderer</title>
+<style>
+    html, body { margin: 0; background: transparent; }
+    canvas { display: block; }
+</style>
+<script type="importmap">
+{
+    "imports": {
+        "three": "/node_modules/three/build/three.module.js",
+        "three/addons/": "/node_modules/three/examples/jsm/"
+    }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const angles = {
+    ceres: [0.26, 1.05, 0.06],
+    pallas: [-0.05, 0.10, -0.27],
+    juno: [0.24, 0.56, 0.26],
+    vesta: [-0.33, 0.25, -0.05],
+};
+const selection = new URLSearchParams(location.search);
+const body = selection.get("body");
+if (!Object.hasOwn(angles, body)) throw new Error("Choose ceres, pallas, juno or vesta.");
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(768, 768);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.24;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1.20, 1.20, 1.20, -1.20, 0.1, 20);
+camera.position.set(0, 0.16, 5);
+camera.lookAt(0, 0, 0);
+
+const key = new THREE.DirectionalLight(0xfff0d7, 3.2);
+key.position.set(-3.8, 3.4, 4.2);
+const rim = new THREE.DirectionalLight(0xb6ccff, 0.85);
+rim.position.set(2.5, 1.4, -3.2);
+const fill = new THREE.AmbientLight(0xa6b6df, 0.38);
+scene.add(key, rim, fill);
+
+const model = await new GLTFLoader().loadAsync(`/public/asteroids/${body}.glb`);
+model.scene.rotation.set(...angles[body]);
+const [x, y, z] = selection.getAll("angle").map(Number);
+if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) model.scene.rotation.set(x, y, z);
+scene.add(model.scene);
+renderer.render(scene, camera);
+document.body.dataset.ready = "true";
+</script>
+</body>
+</html>
