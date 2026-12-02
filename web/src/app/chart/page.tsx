@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
-    HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel, type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
+    HOUSE_SYSTEMS, ZODIAC_MODES, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
 const inputClass = "w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500";
@@ -27,6 +28,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [lon, setLon] = useState(params.get("lon") ?? "");
     const requestedHouse = params.get("house") ?? "";
     const [house, setHouse] = useState(isHouseSystem(requestedHouse) ? requestedHouse : "placidus");
+    const requestedZodiac = params.get("zodiac");
+    const [zodiac, setZodiac] = useState(isZodiacMode(requestedZodiac) ? requestedZodiac : "tropical");
     const requestedNodes = params.get("nodes");
     const [nodes, setNodes] = useState<LunarNodeModel | "">(
         isLunarNodeModel(requestedNodes) ? requestedNodes : "",
@@ -97,6 +100,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 lat: String(latitude),
                 lon: String(longitude),
                 house,
+                zodiac,
             });
             if (nodes) query.set("nodes", nodes);
             router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
@@ -225,6 +229,22 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         className={inputClass}
                     >
                         {HOUSE_SYSTEMS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                </div>
+
+                <div>
+                    <label htmlFor="birth-zodiac" className={labelClass}>Zodiac</label>
+                    <select
+                        id="birth-zodiac"
+                        name="zodiac"
+                        value={zodiac}
+                        onChange={(event) => {
+                            const selected = event.target.value;
+                            if (isZodiacMode(selected)) setZodiac(selected);
+                        }}
+                        className={inputClass}
+                    >
+                        {ZODIAC_MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                     </select>
                 </div>
 
