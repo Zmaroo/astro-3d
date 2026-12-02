@@ -213,22 +213,26 @@ export function chartFromPositions(
         };
     });
 
-    // Assign houses to planets
-    for (const p of planetData) {
-        // Find which house p.lon falls into.
-        // House 1 starts at houses[0].degree, ends at houses[1].degree...
-        // Careful of wrap around 360.
-        for (let i = 0; i < 12; i++) {
-            const hStart = houses[i].degree;
-            const hEnd = houses[(i + 1) % 12].degree;
+    let increases = 0;
+    let decreases = 0;
+    for (let i = 0; i < houses.length; i++) {
+        const start = houses[i].degree;
+        const end = houses[(i + 1) % houses.length].degree;
+        if (start < end) increases++;
+        if (start > end) decreases++;
+    }
+    // A complete clockwise cycle decreases at every step except the wrap.
+    const direction = increases === 1 && decreases === houses.length - 1 ? -1 : 1;
 
-            // Handle wrap
-            let inHouse = false;
-            if (hStart < hEnd) {
-                inHouse = p.lon >= hStart && p.lon < hEnd;
-            } else {
-                inHouse = p.lon >= hStart || p.lon < hEnd;
-            }
+    // Project both cusp orders onto increasing intervals, keeping house numbers.
+    for (const p of planetData) {
+        const longitude = direction * p.lon;
+        for (let i = 0; i < houses.length; i++) {
+            const start = direction * houses[i].degree;
+            const end = direction * houses[(i + 1) % houses.length].degree;
+            const inHouse = start < end
+                ? longitude >= start && longitude < end
+                : longitude >= start || longitude < end;
 
             if (inHouse) {
                 p.house = houses[i].number;
