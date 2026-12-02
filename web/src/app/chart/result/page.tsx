@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type AsteroidName } from "@/lib/asteroids";
+import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
@@ -19,7 +19,7 @@ interface NatalChartInput {
     longitude: number;
     houseSystem: HouseSystem;
     lunarNodes?: LunarNodeModel;
-    asteroids: AsteroidName[];
+    asteroids: NatalSmallBodyName[];
 }
 
 type LoadState =
@@ -38,7 +38,7 @@ function isTimeZone(timeZone: string) {
     }
 }
 
-function editChartLink(values: Record<string, string | null>, asteroids: readonly AsteroidName[]) {
+function editChartLink(values: Record<string, string | null>, asteroids: readonly NatalSmallBodyName[]) {
     const params = new URLSearchParams();
     for (const [name, value] of Object.entries(values)) {
         if (value !== null) params.set(name, value);
@@ -371,20 +371,26 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                         {asteroids.length > 0 && (
                             <section className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
                                 <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-4">
-                                    Asteroids
+                                    Small bodies
                                 </h2>
                                 {asteroidPlacements.length > 0 && (
-                                    <ul className="divide-y divide-white/10" aria-label="Asteroid placements">
+                                    <ul className="divide-y divide-white/10" aria-label="Small-body placements">
                                         {asteroidPlacements.map((asteroid) => (
                                             <li key={asteroid.name} className="flex items-center gap-3 py-2 text-sm">
-                                                <Image
-                                                    src={asteroidAsset(asteroid.name, "webp")}
-                                                    alt=""
-                                                    width={44}
-                                                    height={44}
-                                                    className="size-11 rounded-lg object-cover"
-                                                    unoptimized
-                                                />
+                                                {asteroid.name === "Chiron" ? (
+                                                    <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-lg bg-purple-500/10 text-xl text-purple-200">
+                                                        ⚷
+                                                    </span>
+                                                ) : (
+                                                    <Image
+                                                        src={asteroidAsset(asteroid.name, "webp")}
+                                                        alt=""
+                                                        width={44}
+                                                        height={44}
+                                                        className="size-11 rounded-lg object-cover"
+                                                        unoptimized
+                                                    />
+                                                )}
                                                 <div className="grow">
                                                     <div className="font-semibold text-neutral-200">{asteroid.name}</div>
                                                     <div className="text-neutral-400">

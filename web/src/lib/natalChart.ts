@@ -1,5 +1,5 @@
 import type { PlanetName } from "./ephemeris";
-import type { AsteroidName, AsteroidPositions, NatalAsteroidPosition } from "./asteroids";
+import type { NatalSmallBodyName, NatalSmallBodyPositions } from "./asteroids";
 
 export const HOUSE_SYSTEMS = [
     { id: "placidus", label: "Placidus" },
@@ -51,8 +51,8 @@ export interface NatalChartResponse {
     ascendant: number;
     midheaven: number;
     lunarNodes?: NatalLunarNodes;
-    asteroids?: AsteroidPositions<NatalAsteroidPosition>;
-    unavailableAsteroids?: AsteroidName[];
+    asteroids?: NatalSmallBodyPositions;
+    unavailableAsteroids?: NatalSmallBodyName[];
     engineVersion: string;
     deltaTSeconds: number;
     timePolicy: "utc-to-tt" | "civil-time-as-ut1";

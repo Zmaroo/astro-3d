@@ -50,7 +50,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.15.0");
+    assert.equal(wholeSign.response.engineVersion, "0.16.0");
     assert.equal(Object.hasOwn(wholeSign.response, "lunarNodes"), false);
     assert.equal(Object.hasOwn(wholeSign.response, "asteroids"), false);
     assert.equal(wholeSign.response.timePolicy, "utc-to-tt");
@@ -127,6 +127,31 @@ test("Asteroid batches and optional natal points agree on configured bodies", as
     assert.deepEqual(earlier.response.asteroids, {});
     assert.deepEqual(earlier.response.unavailableAsteroids, selected);
     assert.equal(Object.keys(earlier.response.longitudes).length, 10);
+});
+
+test("Chiron is an optional natal point", async () => {
+    const input = { instant, ...denver, houseSystem: "placidus" };
+    const base = await natalRequest("chart", input);
+    const withChiron = await natalRequest("chart", { ...input, asteroids: ["Chiron"] });
+    assert.equal(base.status, 200);
+    assert.equal(withChiron.status, 200);
+    const { asteroids, unavailableAsteroids, ...chart } = withChiron.response;
+    assert.deepEqual(chart, base.response);
+    if (Object.hasOwn(asteroids, "Chiron")) {
+        assert.deepEqual(Object.keys(asteroids), ["Chiron"]);
+        const { longitude, speed } = asteroids.Chiron;
+        assert.ok(longitude >= 0 && longitude < 360);
+        assert.ok(Number.isFinite(speed));
+        assert.deepEqual(unavailableAsteroids, []);
+    } else {
+        assert.deepEqual(asteroids, {});
+        assert.deepEqual(unavailableAsteroids, ["Chiron"]);
+    }
+
+    const earlier = await natalRequest("chart", { ...input, instant: "1800-07-12T12:00:00Z", asteroids: ["Chiron"] });
+    assert.equal(earlier.status, 200);
+    assert.deepEqual(earlier.response.asteroids, {});
+    assert.deepEqual(earlier.response.unavailableAsteroids, ["Chiron"]);
 });
 
 test("The natal endpoint preserves the archived clockwise polar cusps", async () => {

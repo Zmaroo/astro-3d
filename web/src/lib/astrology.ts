@@ -1,7 +1,7 @@
 import { normalizeDegrees, radToDeg, degToRad, getLST, toJulianDay } from "./time";
 import { getAllPlanetsEci, type PlanetName } from "./ephemeris";
 import type { NatalLunarNodes } from "./natalChart";
-import { ASTEROID_NAMES, type AsteroidName, type AsteroidPositions, type NatalAsteroidPosition } from "./asteroids";
+import { NATAL_SMALL_BODY_NAMES, type NatalSmallBodyName, type NatalSmallBodyPositions } from "./asteroids";
 
 export const ZODIAC_SIGNS = [
     "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
@@ -49,7 +49,7 @@ export interface ChartResult {
         north: ChartPosition;
         south: ChartPosition;
     };
-    asteroids?: (ChartPosition & { name: AsteroidName; speed: number })[];
+    asteroids?: (ChartPosition & { name: NatalSmallBodyName; speed: number })[];
 }
 
 type ChartPosition = Pick<PlanetData, "lon" | "sign" | "signDegree" | "house">;
@@ -201,7 +201,7 @@ export function chartFromPositions(
     cusps: readonly number[],
     angles?: Pick<ChartResult, "ascendant" | "midheaven">,
     lunarNodes?: NatalLunarNodes,
-    asteroids?: AsteroidPositions<NatalAsteroidPosition>,
+    asteroids?: NatalSmallBodyPositions,
 ): ChartResult {
     if (cusps.length !== 12) {
         throw new RangeError("A chart requires twelve house cusps.");
@@ -290,7 +290,7 @@ export function chartFromPositions(
         };
     }
     if (asteroids) {
-        chart.asteroids = ASTEROID_NAMES.flatMap((name) => {
+        chart.asteroids = NATAL_SMALL_BODY_NAMES.flatMap((name) => {
             const position = asteroids[name];
             if (!position) return [];
             return [{ name, speed: position.speed, ...projectPosition(normalizeChartDegrees(position.longitude)) }];

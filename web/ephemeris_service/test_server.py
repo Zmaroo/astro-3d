@@ -149,7 +149,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.15.0")
+        self.assertEqual(chart["engineVersion"], "0.16.0")
         self.assertEqual(len(chart["longitudes"]), 10)
         self.assertEqual(len(chart["houseCusps"]), 12)
         self.assertNotIn("lunarNodes", chart)
@@ -267,10 +267,11 @@ class ChartServiceTest(RunningChartServiceTest):
             "longitude": 0,
             "houseSystem": "porphyry",
         }
-        status, chart = self._post("chart", {**payload, "asteroids": ["Ceres", "Vesta"]})
+        names = ["Ceres", "Vesta", "Chiron"]
+        status, chart = self._post("chart", {**payload, "asteroids": names})
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(chart.pop("asteroids"), {})
-        self.assertEqual(chart.pop("unavailableAsteroids"), ["Ceres", "Vesta"])
+        self.assertEqual(chart.pop("unavailableAsteroids"), names)
         self.assertEqual(self._post("chart", {**payload, "asteroids": []}), (status, chart))
 
     def test_batch_requires_bounded_whole_hour_samples(self):
@@ -307,6 +308,12 @@ class ConfiguredAsteroidServiceTest(RunningChartServiceTest):
     def test_natal_asteroids_match_the_engine_and_are_optional(self):
         instant = "2000-01-15T19:00:00Z"
         names = ["Pallas", "Juno"]
+        if "Chiron" in self.asteroid_paths:
+            self.assertEqual(
+                self.engine.asteroid_kernel_sha256["Chiron"],
+                "2442d473e24d25b423141174db6d9af9a28a0d48ff7d1a4efc6320bea5efbe13",
+            )
+            names.append("Chiron")
         payload = {"instant": instant, "latitude": 40, "longitude": 0, "houseSystem": "equal"}
         status, chart = self._post("chart", {**payload, "asteroids": names})
         self.assertEqual(status, HTTPStatus.OK)
