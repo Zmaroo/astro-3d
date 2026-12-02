@@ -1,0 +1,195 @@
+"""Regression checks for reproducible civil times and the local chart API."""
+
+import json
+import os
+import time
+from datetime import datetime
+from http import HTTPStatus
+from threading import Thread
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from chart_ephemeris import Ephemeris
+
+from ephemeris_service.server import NatalServer, RequestError, resolve_time
+
+
+class ResolveTimeTest(TestCase):
+    def test_gap_is_rejected(self):
+        with self.assertRaises(RequestError) as caught:
+            resolve_time(
+                {"localTime": "2024-03-10T02:30", "timeZone": "America/Denver"}
+            )
+        self.assertEqual(caught.exception.status, HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(caught.exception.body["code"], "nonexistent_time")
+
+    def test_fold_prompts_and_resolves_either_occurrence(self):
+        payload = {"localTime": "2024-11-03T01:30", "timeZone": "America/Denver"}
+        choices = [
+            ("earlier", "2024-11-03T07:30:00Z", "-06:00"),
+            ("later", "2024-11-03T08:30:00Z", "-07:00"),
+        ]
+        with self.assertRaises(RequestError) as caught:
+            resolve_time(payload)
+        self.assertEqual(caught.exception.status, HTTPStatus.CONFLICT)
+        self.assertEqual(caught.exception.body["code"], "ambiguous_time")
+        self.assertEqual(
+            caught.exception.body["choices"],
+            [
+                {"occurrence": label, "instant": instant, "offset": offset}
+                for label, instant, offset in choices
+            ],
+        )
+        for label, instant, _ in choices:
+            self.assertEqual(
+                resolve_time({**payload, "occurrence": label}), {"instant": instant}
+            )
+
+    def test_non_hour_fold(self):
+        payload = {"localTime": "2024-04-07T01:45", "timeZone": "Australia/Lord_Howe"}
+        with self.assertRaises(RequestError) as caught:
+            resolve_time(payload)
+        self.assertEqual(
+            [choice["offset"] for choice in caught.exception.body["choices"]],
+            ["+11:00", "+10:30"],
+        )
+
+    @skipUnless(
+        hasattr(time, "tzset"), "This platform cannot change the process time zone."
+    )
+    def test_birthplace_zone_does_not_depend_on_process_timezone(self):
+        payload = {"localTime": "2000-01-15T12:00", "timeZone": "America/Denver"}
+        self.addCleanup(time.tzset)
+        for viewer_zone in ("America/Denver", "Europe/London", "Asia/Tokyo"):
+            with patch.dict(os.environ, {"TZ": viewer_zone}):
+                time.tzset()
+                self.assertEqual(
+                    resolve_time(payload), {"instant": "2000-01-15T19:00:00Z"}
+                )
+
+    def test_offsets_and_server_local_zone_are_rejected(self):
+        for payload, code in (
+            (
+                {"localTime": "2024-02-01T09:00-07:00", "timeZone": "America/Denver"},
+                "invalid_local_time",
+            ),
+            (
+                {"localTime": "2024-02-01T09:00", "timeZone": "localtime"},
+                "invalid_time_zone",
+            ),
+        ):
+            with self.assertRaises(RequestError) as caught:
+                resolve_time(payload)
+            self.assertEqual(caught.exception.body["code"], code)
+
+
+@skipUnless(
+    os.environ.get("CHART_EPHEMERIS_KERNEL"),
+    "Provide the pinned DE440 kernel to test HTTP charts.",
+)
+class ChartServiceTest(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = cls.enterClassContext(
+            Ephemeris(os.environ["CHART_EPHEMERIS_KERNEL"])
+        )
+        cls.server = cls.enterClassContext(NatalServer(("127.0.0.1", 0), cls.engine))
+        thread = Thread(target=cls.server.serve_forever)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(cls.server.shutdown)
+
+    def _post(self, endpoint, payload):
+        request = Request(
+            f"http://127.0.0.1:{self.server.server_port}/{endpoint}",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            response = urlopen(request, timeout=3)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            return response.status, json.load(response)
+
+    def test_whole_sign_uses_engine_angles(self):
+        status, birth = self._post(
+            "resolve-time",
+            {"localTime": "2000-01-15T12:00", "timeZone": "America/Denver"},
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        status, chart = self._post(
+            "chart",
+            {
+                **birth,
+                "latitude": 40.7,
+                "longitude": -105.1,
+                "houseSystem": "whole-sign",
+            },
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
+        self.assertEqual(chart["timePolicy"], "utc-to-tt")
+        self.assertEqual(chart["houseSystem"], "whole-sign")
+        self.assertEqual(len(chart["longitudes"]), 10)
+        self.assertEqual(len(chart["houseCusps"]), 12)
+        self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
+        self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
+
+    def test_pre_1972_preserves_the_documented_ut1_approximation(self):
+        instant = "1900-01-01T00:00:00Z"
+        status, chart = self._post(
+            "chart",
+            {
+                "instant": instant,
+                "latitude": 40,
+                "longitude": 0,
+                "houseSystem": "porphyry",
+            },
+        )
+        reference = self.engine.calculate(
+            datetime.fromisoformat(instant), 40, 0, house_system="porphyry"
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
+        self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+        self.assertEqual(chart["houseCusps"], reference.house_cusps)
+
+    def test_clockwise_systems_and_unavailable_polar_system(self):
+        polar = {"instant": "2055-05-11T04:00:00Z", "latitude": 80, "longitude": 0}
+        for system in ("regiomontanus", "campanus"):
+            with self.subTest(system=system):
+                status, chart = self._post("chart", {**polar, "houseSystem": system})
+                self.assertEqual(status, HTTPStatus.OK)
+                cusps = chart["houseCusps"]
+                self.assertEqual(cusps[0], chart["ascendant"])
+                self.assertEqual(cusps[9], chart["midheaven"])
+                widths = [
+                    (start - end) % 360
+                    for start, end in zip(cusps, cusps[1:] + cusps[:1], strict=True)
+                ]
+                self.assertAlmostEqual(sum(widths), 360)
+        status, error = self._post("chart", {**polar, "houseSystem": "placidus"})
+        self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(error["code"], "house_unavailable")
+
+    def test_invalid_instant_coordinate_and_ephemeris_coverage(self):
+        payload = {
+            "instant": "2000-01-01T00:00:00Z",
+            "latitude": 40,
+            "longitude": 0,
+            "houseSystem": "porphyry",
+        }
+        for delta, code in (
+            ({"instant": "2000-01-01T00:00"}, "invalid_instant"),
+            ({"latitude": True}, "invalid_latitude"),
+            ({"longitude": 181}, "invalid_longitude"),
+            ({"instant": "1530-01-01T00:00:00Z"}, "date_out_of_range"),
+        ):
+            with self.subTest(code=code):
+                status, error = self._post("chart", {**payload, **delta})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], code)

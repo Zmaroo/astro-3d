@@ -26,8 +26,8 @@ Commands (npm)
 - Production build: `npm run build`
 - Start production server: `npm run start`
 - Lint: `npm run lint`
-- Tests: no test runner configured.
-- Single test: not applicable until a test runner is added.
+- Natal integration tests: `npm test` (requires Next.js and the Python chart service running as described in README.md).
+- Single test: `node --test --test-name-pattern='DST fold' tests/natal.integration.test.mjs`.
 
 If Tests Are Introduced Later
 - Add a `test` script in package.json and document it here.

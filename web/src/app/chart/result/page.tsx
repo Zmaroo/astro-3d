@@ -1,47 +1,209 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { computeChart, ChartResult } from "@/lib/astrology";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
+import { HOUSE_SYSTEMS, isHouseSystem, type HouseSystem, type NatalApiError, type NatalChartResponse } from "@/lib/natalChart";
+
+interface NatalChartInput {
+    instant: string;
+    timeZone: string;
+    latitude: number;
+    longitude: number;
+    houseSystem: HouseSystem;
+}
+
+type LoadState =
+    | { status: "loading" }
+    | { status: "ready"; response: NatalChartResponse; chart: ChartResult }
+    | { status: "error"; error: NatalApiError };
+
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+function isTimeZone(timeZone: string) {
+    try {
+        new Intl.DateTimeFormat("en-US", { timeZone });
+        return !timeZone.startsWith("+") && !timeZone.startsWith("-");
+    } catch {
+        return false;
+    }
+}
+
+function editChartLink(values: Record<string, string | null>) {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(values)) {
+        if (value !== null) params.set(name, value);
+    }
+    const query = params.toString();
+    return query ? `/chart?${query}` : "/chart";
+}
+
+function localDateTime(instant: string, timeZone: string) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+    }).formatToParts(new Date(instant));
+    const value = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${value.year.padStart(4, "0")}-${value.month}-${value.day}T${value.hour}:${value.minute}:${value.second}`;
+}
+
+function formatBirthTime(instant: string, timeZone: string) {
+    return new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "longOffset",
+    }).format(new Date(instant));
+}
+
+function coordinate(value: string | null, limit: number) {
+    if (!value?.trim()) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
+}
+
+function ChartLoading() {
+    return <div className="min-h-screen flex items-center justify-center text-white bg-black" role="status">Calculating chart…</div>;
+}
+
+function ChartError({ message, editHref, alternatives = [] }: {
+    message: string;
+    editHref: string;
+    alternatives?: { href: string; label: string }[];
+}) {
+    return (
+        <div className="min-h-screen bg-black text-white p-6 flex items-center justify-center">
+            <div className="w-full max-w-md bg-neutral-900 p-8 rounded-2xl border border-white/10">
+                <h1 className="text-2xl font-bold mb-4">Couldn’t calculate this chart</h1>
+                <p className="text-neutral-300 mb-6" role="alert">{message}</p>
+                <div className="flex flex-wrap gap-4 text-sm font-bold">
+                    <Link href={editHref} className="text-purple-300 hover:text-purple-200">Edit birth details</Link>
+                    {alternatives.map(({ href, label }) => (
+                        <Link key={label} href={href} className="text-purple-300 hover:text-purple-200">{label}</Link>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+}
 
 function ChartResultContent() {
     const params = useSearchParams();
-    const dateStr = params.get("date");
-    const latStr = params.get("lat");
-    const lonStr = params.get("lon");
+    const instant = params.get("instant");
+    const timeZone = params.get("tz");
+    const lat = params.get("lat");
+    const lon = params.get("lon");
+    const houseSystem = params.get("house");
+    const legacyDate = params.get("date");
+    const editHref = editChartLink({ date: legacyDate, tz: timeZone, lat, lon, house: houseSystem });
 
-    const [chart, setChart] = useState<ChartResult | null>(null);
+    if (!instant && legacyDate) {
+        return <ChartError message="This link needs a birthplace time zone. Open the birth details and choose the zone to calculate the chart." editHref={editHref} />;
+    }
+
+    const latitude = coordinate(lat, 90);
+    const longitude = coordinate(lon, 180);
+    if (
+        !instant || !UTC_INSTANT.test(instant) || !Number.isFinite(Date.parse(instant)) ||
+        !timeZone || !isTimeZone(timeZone) || latitude === null || longitude === null ||
+        !isHouseSystem(houseSystem)
+    ) {
+        return <ChartError message="This link is missing valid birth details. Check the birth time, time zone, coordinates, and house system." editHref={editHref} />;
+    }
+
+    return (
+        <NatalChart
+            key={JSON.stringify([instant, timeZone, latitude, longitude, houseSystem])}
+            input={{ instant, timeZone, latitude, longitude, houseSystem }}
+        />
+    );
+}
+
+function NatalChart({ input }: { input: NatalChartInput }) {
+    const { instant, timeZone, latitude, longitude, houseSystem } = input;
+    const [load, setLoad] = useState<LoadState>({ status: "loading" });
+    const [shareStatus, setShareStatus] = useState("");
 
     useEffect(() => {
-        if (dateStr && latStr && lonStr) {
-            const d = new Date(dateStr);
-            const res = computeChart({
-                date: d,
-                lat: parseFloat(latStr),
-                lon: parseFloat(lonStr)
-            });
-            setChart(res);
+        const controller = new AbortController();
+        async function fetchChart() {
+            try {
+                const result = await fetch("/api/natal/chart", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ instant, latitude, longitude, houseSystem }),
+                    signal: controller.signal,
+                });
+                const data: NatalChartResponse | NatalApiError = await result.json();
+                if (controller.signal.aborted) return;
+                if ("code" in data) {
+                    setLoad({ status: "error", error: data });
+                    return;
+                }
+                if (!result.ok) throw new Error("Unexpected natal chart response");
+                const { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune } = data.longitudes;
+                const chart = chartFromPositions(
+                    { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune },
+                    data.houseCusps,
+                    { ascendant: data.ascendant, midheaven: data.midheaven },
+                );
+                setLoad({ status: "ready", response: data, chart });
+            } catch {
+                if (!controller.signal.aborted) {
+                    setLoad({
+                        status: "error",
+                        error: { code: "service_unavailable", message: "The chart service couldn’t calculate this chart. Try again in a moment." },
+                    });
+                }
+            }
         }
-    }, [dateStr, latStr, lonStr]);
+        void fetchChart();
+        return () => controller.abort();
+    }, [instant, latitude, longitude, houseSystem]);
 
-    const handleShare = () => {
-        navigator.clipboard.writeText(window.location.href);
-        alert("URL copied to clipboard!");
+    const handleShare = async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            setShareStatus("Chart link copied.");
+        } catch {
+            setShareStatus("Copy the chart link from your address bar.");
+        }
     };
 
-    if (!chart || !dateStr) {
-        return <div className="min-h-screen flex items-center justify-center text-white">Loading...</div>;
+    if (load.status === "loading") return <ChartLoading />;
+    if (load.status === "error") {
+        const place = { tz: timeZone, lat: String(latitude), lon: String(longitude) };
+        const editHref = editChartLink({ date: localDateTime(instant, timeZone), ...place, house: houseSystem });
+        const alternatives = load.error.code === "house_unavailable"
+            ? HOUSE_SYSTEMS.filter(({ id }) => id !== houseSystem && (id === "porphyry" || id === "whole-sign"))
+                .map(({ id, label }) => ({
+                    label: `Use ${label}`,
+                    href: `/chart/result?${new URLSearchParams({ instant, ...place, house: id })}`,
+                }))
+            : [];
+        return <ChartError message={load.error.message} editHref={editHref} alternatives={alternatives} />;
     }
 
     // Interpretations
+    const { chart, response } = load;
     const sun = chart.planets.find(p => p.name === "Sun");
     const moon = chart.planets.find(p => p.name === "Moon");
-    const risingSign = chart.houses.find(h => h.number === 1)?.sign;
-
-    // Interpret Rising
-    const risingInterp = risingSign ? getSignInterpretation(risingSign) : "";
+    const rising = getZodiacSign(chart.ascendant);
+    const midheaven = getZodiacSign(chart.midheaven);
+    const risingInterp = getSignInterpretation(rising.sign);
+    const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === response.houseSystem)?.label;
 
     return (
         <div className="min-h-screen bg-black text-white p-4 md:p-12 overflow-y-auto">
@@ -52,16 +214,23 @@ function ChartResultContent() {
                             Your Astral Blueprint
                         </h1>
                         <p className="text-neutral-400 mt-2">
-                            {new Date(dateStr).toLocaleString()}
+                            <time dateTime={response.instant}>{formatBirthTime(response.instant, timeZone)}</time>
+                            {` (${timeZone})`}
                         </p>
+                        {response.timePolicy === "civil-time-as-ut1" && (
+                            <p className="text-xs text-neutral-400 mt-1">Historical civil time is treated as approximate UT1.</p>
+                        )}
                     </div>
-                    <div className="space-x-4">
-                        <button onClick={handleShare} className="text-sm font-bold uppercase tracking-wider text-purple-400 hover:text-purple-300">
-                            Share
-                        </button>
-                        <Link href="/" className="text-sm font-bold uppercase tracking-wider text-neutral-400 hover:text-white">
-                            Close
-                        </Link>
+                    <div className="text-right">
+                        <div className="space-x-4">
+                            <button type="button" onClick={handleShare} className="text-sm font-bold uppercase tracking-wider text-purple-400 hover:text-purple-300">
+                                Share
+                            </button>
+                            <Link href="/" className="text-sm font-bold uppercase tracking-wider text-neutral-400 hover:text-white">
+                                Close
+                            </Link>
+                        </div>
+                        <p className="text-xs text-neutral-400 mt-1" role="status">{shareStatus}</p>
                     </div>
                 </header>
 
@@ -87,7 +256,7 @@ function ChartResultContent() {
                             </div>
 
                             <div>
-                                <span className="text-2xl font-bold text-purple-400 block mb-1">Rising {risingSign}</span>
+                                <span className="text-2xl font-bold text-purple-400 block mb-1">Rising {rising.sign}</span>
                                 <p className="text-neutral-300 leading-relaxed">
                                     {risingInterp}
                                 </p>
@@ -134,7 +303,17 @@ function ChartResultContent() {
                         </div>
 
                         <div className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
-                            <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-500 mb-4">Houses (Placidus)</h2>
+                            <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-500 mb-4">Houses ({houseLabel})</h2>
+                            <dl className="grid grid-cols-2 gap-4 mb-4 text-sm">
+                                <div>
+                                    <dt className="text-neutral-500">Ascendant</dt>
+                                    <dd>{rising.sign} {(Math.floor(rising.degree * 100) / 100).toFixed(2)}°</dd>
+                                </div>
+                                <div>
+                                    <dt className="text-neutral-500">Midheaven</dt>
+                                    <dd>{midheaven.sign} {(Math.floor(midheaven.degree * 100) / 100).toFixed(2)}°</dd>
+                                </div>
+                            </dl>
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="text-left text-neutral-500 border-b border-white/10">
@@ -164,7 +343,7 @@ function ChartResultContent() {
 
 export default function ChartResultPage() {
     return (
-        <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white bg-black">Loading...</div>}>
+        <Suspense fallback={<ChartLoading />}>
             <ChartResultContent />
         </Suspense>
     );
