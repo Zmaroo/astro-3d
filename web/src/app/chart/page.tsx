@@ -1,27 +1,245 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 
-export default function ChartFormPage() {
+import {
+    HOUSE_SYSTEMS, isHouseSystem, type BirthTimeChoice, type TimeOccurrence,
+} from "@/lib/natalChart";
+
+const inputClass = "w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500";
+const labelClass = "block text-sm font-bold mb-2 text-neutral-400";
+
+function isTimeChoice(value: unknown): value is BirthTimeChoice {
+    return typeof value === "object" && value !== null
+        && "occurrence" in value && (value.occurrence === "earlier" || value.occurrence === "later")
+        && "instant" in value && typeof value.instant === "string"
+        && "offset" in value && typeof value.offset === "string";
+}
+
+function BirthChartForm({ params }: { params: URLSearchParams }) {
     const router = useRouter();
-    const [date, setDate] = useState("");
-    const [lat, setLat] = useState("51.5");
-    const [lon, setLon] = useState("0.0");
+    const [date, setDate] = useState(params.get("date") ?? "");
+    const [timeZone, setTimeZone] = useState(params.get("tz") ?? "");
+    const [lat, setLat] = useState(params.get("lat") ?? "");
+    const [lon, setLon] = useState(params.get("lon") ?? "");
+    const requestedHouse = params.get("house") ?? "";
+    const [house, setHouse] = useState(isHouseSystem(requestedHouse) ? requestedHouse : "placidus");
+    const [timeZones, setTimeZones] = useState(["UTC"]);
+    const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
+    const [occurrence, setOccurrence] = useState<TimeOccurrence>();
+    const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        setLoading(true);
-        // Encode params
-        const params = new URLSearchParams({
-            date,
-            lat,
-            lon
-        });
-        router.push(`/chart/result?${params.toString()}`);
-    };
+    function clearTimeResolution() {
+        setChoices([]);
+        setOccurrence(undefined);
+        setError("");
+    }
 
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const latitude = Number(lat);
+        const longitude = Number(lon);
+        const birthplaceZone = timeZone.trim();
+        if (lat.trim() === "" || lon.trim() === "" || !Number.isFinite(latitude)
+            || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+            setError("Enter a latitude from −90 to 90 and a longitude from −180 to 180.");
+            return;
+        }
+        if (birthplaceZone === "") {
+            setError("Enter the time zone at the birthplace.");
+            return;
+        }
+
+        setError("");
+        setLoading(true);
+        try {
+            const response = await fetch("/api/natal/resolve-time", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ localTime: date, timeZone: birthplaceZone, occurrence }),
+            });
+            const result: unknown = await response.json();
+            if (typeof result !== "object" || result === null) {
+                throw new Error("Invalid time resolution response.");
+            }
+
+            if (response.status === 409 && "code" in result && result.code === "ambiguous_time"
+                && "choices" in result && Array.isArray(result.choices)) {
+                const timeChoices = result.choices.filter(isTimeChoice);
+                if (timeChoices.length === 2) {
+                    setChoices(timeChoices);
+                    setOccurrence(undefined);
+                    return;
+                }
+            }
+            if (!response.ok) {
+                const message = "message" in result && typeof result.message === "string"
+                    ? result.message : "Could not resolve the birth time. Check the date and time zone.";
+                setError(message);
+                return;
+            }
+            if (!("instant" in result) || typeof result.instant !== "string") {
+                throw new Error("The chart service did not return a birth instant.");
+            }
+
+            const query = new URLSearchParams({
+                instant: result.instant,
+                tz: birthplaceZone,
+                lat: String(latitude),
+                lon: String(longitude),
+                house,
+            });
+            router.push(`/chart/result?${query}`);
+        } catch {
+            setError("Could not reach the chart service. Try again in a moment.");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    return (
+        <form onSubmit={handleSubmit} aria-busy={loading}>
+            <fieldset className="space-y-6" disabled={loading}>
+                <div>
+                    <label htmlFor="birth-date" className={labelClass}>Birth date and time</label>
+                    <input
+                        id="birth-date"
+                        name="date"
+                        type="datetime-local"
+                        step="1"
+                        required
+                        value={date}
+                        onChange={(event) => {
+                            setDate(event.target.value);
+                            clearTimeResolution();
+                        }}
+                        className={inputClass}
+                    />
+                </div>
+
+                <div>
+                    <label htmlFor="birth-time-zone" className={labelClass}>Birthplace time zone</label>
+                    <input
+                        id="birth-time-zone"
+                        name="timeZone"
+                        list="birth-time-zones"
+                        placeholder="America/Denver"
+                        aria-describedby="birth-time-zone-help"
+                        autoComplete="off"
+                        spellCheck={false}
+                        required
+                        value={timeZone}
+                        onFocus={() => {
+                            if (timeZones.length === 1 && typeof Intl.supportedValuesOf === "function") {
+                                setTimeZones(["UTC", ...Intl.supportedValuesOf("timeZone")]);
+                            }
+                        }}
+                        onChange={(event) => {
+                            setTimeZone(event.target.value);
+                            clearTimeResolution();
+                        }}
+                        className={inputClass}
+                    />
+                    <datalist id="birth-time-zones">
+                        {timeZones.map((zone) => <option key={zone} value={zone} />)}
+                    </datalist>
+                    <p id="birth-time-zone-help" className="mt-2 text-sm text-neutral-400">
+                        Enter the local time and time zone at the birthplace.
+                    </p>
+                </div>
+
+                {choices.length > 0 && (
+                    <fieldset className="rounded border border-purple-400/40 p-4">
+                        <legend className="px-1 text-sm font-bold text-purple-200">This local time occurred twice</legend>
+                        <div className="space-y-3">
+                            {choices.map((choice) => (
+                                <label key={choice.occurrence} className="flex items-center gap-2 text-sm">
+                                    <input
+                                        type="radio"
+                                        name="occurrence"
+                                        value={choice.occurrence}
+                                        checked={occurrence === choice.occurrence}
+                                        onChange={() => setOccurrence(choice.occurrence)}
+                                        required
+                                    />
+                                    {choice.occurrence === "earlier" ? "Earlier" : "Later"} occurrence ({choice.offset})
+                                </label>
+                            ))}
+                        </div>
+                    </fieldset>
+                )}
+
+                <div className="grid grid-cols-2 gap-4">
+                    <div>
+                        <label htmlFor="birth-latitude" className={labelClass}>Latitude</label>
+                        <input
+                            id="birth-latitude"
+                            name="lat"
+                            type="number"
+                            min="-90"
+                            max="90"
+                            step="any"
+                            required
+                            value={lat}
+                            onChange={(event) => setLat(event.target.value)}
+                            className={inputClass}
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="birth-longitude" className={labelClass}>Longitude</label>
+                        <input
+                            id="birth-longitude"
+                            name="lon"
+                            type="number"
+                            min="-180"
+                            max="180"
+                            step="any"
+                            required
+                            value={lon}
+                            onChange={(event) => setLon(event.target.value)}
+                            className={inputClass}
+                        />
+                    </div>
+                </div>
+
+                <div>
+                    <label htmlFor="birth-house-system" className={labelClass}>House system</label>
+                    <select
+                        id="birth-house-system"
+                        name="house"
+                        value={house}
+                        onChange={(event) => {
+                            const selected = event.target.value;
+                            if (isHouseSystem(selected)) setHouse(selected);
+                        }}
+                        className={inputClass}
+                    >
+                        {HOUSE_SYSTEMS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                </div>
+
+                {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+                <button
+                    type="submit"
+                    disabled={choices.length > 0 && occurrence === undefined}
+                    className="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded font-bold uppercase tracking-wider hover:opacity-90 disabled:opacity-50 transition-opacity"
+                >
+                    {loading ? "Resolving birth time…" : "Generate Chart"}
+                </button>
+            </fieldset>
+        </form>
+    );
+}
+
+function BirthChartFormFromLink() {
+    const query = useSearchParams().toString();
+    return <BirthChartForm key={query} params={new URLSearchParams(query)} />;
+}
+
+export default function ChartFormPage() {
     return (
         <div className="min-h-screen bg-black text-white p-8 flex flex-col items-center justify-center">
             <div className="max-w-md w-full bg-neutral-900 p-8 rounded-2xl border border-white/10 shadow-2xl">
@@ -29,54 +247,12 @@ export default function ChartFormPage() {
                     Create Birth Chart
                 </h1>
 
-                <form onSubmit={handleSubmit} className="space-y-6">
-                    <div>
-                        <label className="block text-sm font-bold mb-2 text-neutral-400">Birth Date & Time</label>
-                        <input
-                            type="datetime-local"
-                            required
-                            value={date}
-                            onChange={(e) => setDate(e.target.value)}
-                            className="w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500"
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-sm font-bold mb-2 text-neutral-400">Latitude</label>
-                            <input
-                                type="number"
-                                step="0.0001"
-                                required
-                                value={lat}
-                                onChange={(e) => setLat(e.target.value)}
-                                className="w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-bold mb-2 text-neutral-400">Longitude</label>
-                            <input
-                                type="number"
-                                step="0.0001"
-                                required
-                                value={lon}
-                                onChange={(e) => setLon(e.target.value)}
-                                className="w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500"
-                            />
-                        </div>
-                    </div>
-
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded font-bold uppercase tracking-wider hover:opacity-90 disabled:opacity-50 transition-opacity"
-                    >
-                        {loading ? "Calculating..." : "Generate Chart"}
-                    </button>
-                </form>
+                <Suspense fallback={<p role="status" className="text-sm text-neutral-400">Loading birth chart form…</p>}>
+                    <BirthChartFormFromLink />
+                </Suspense>
 
                 <div className="mt-6 text-center">
-                    <a href="/" className="text-sm text-neutral-500 hover:text-white transition-colors">← Back to Cosmos</a>
+                    <Link href="/" className="text-sm text-neutral-500 hover:text-white transition-colors">← Back to Cosmos</Link>
                 </div>
             </div>
         </div>

@@ -134,7 +134,7 @@ function getHouseCusps(jd: number, lat: number, lon: number): number[] {
     return cusps.slice(1);
 }
 
-function getZodiacSign(lon: number) {
+export function getZodiacSign(lon: number) {
     const idx = Math.floor(lon / 30);
     return {
         sign: ZODIAC_SIGNS[idx],
@@ -189,6 +189,7 @@ export function computeChart(input: { date: Date; lat: number; lon: number }): C
 export function chartFromPositions(
     longitudes: Readonly<Record<PlanetName, number>>,
     cusps: readonly number[],
+    angles?: Pick<ChartResult, "ascendant" | "midheaven">,
 ): ChartResult {
     if (cusps.length !== 12) {
         throw new RangeError("A chart requires twelve house cusps.");
@@ -266,7 +267,7 @@ export function chartFromPositions(
         planets: planetData,
         houses,
         aspects,
-        ascendant: houses[0].degree,
-        midheaven: houses[9].degree
+        ascendant: angles ? normalizeChartDegrees(angles.ascendant) : houses[0].degree,
+        midheaven: angles ? normalizeChartDegrees(angles.midheaven) : houses[9].degree
     };
 }

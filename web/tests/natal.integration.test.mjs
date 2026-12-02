@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const origin = process.env.ASTRO_3D_TEST_URL ?? "http://127.0.0.1:3000";
+const denver = { latitude: 39.74, longitude: -104.99 };
+const instant = "2000-01-15T19:00:00Z";
+
+async function natalRequest(action, input) {
+    const response = await fetch(new URL(`/api/natal/${action}`, origin), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+    });
+    return { status: response.status, response: await response.json() };
+}
+
+test("Birthplace time resolves to an explicit UTC instant", async () => {
+    const input = { localTime: "2000-01-15T12:00", timeZone: "America/Denver" };
+    assert.deepEqual(await natalRequest("resolve-time", input), {
+        status: 200,
+        response: { instant },
+    });
+    const newYork = await natalRequest("resolve-time", { ...input, timeZone: "America/New_York" });
+    assert.equal(newYork.status, 200);
+    assert.equal(newYork.response.instant, "2000-01-15T17:00:00Z");
+});
+
+test("A DST fold requires a choice and a DST gap is rejected", async () => {
+    const input = { localTime: "2026-11-01T01:30", timeZone: "America/Denver" };
+    const fold = await natalRequest("resolve-time", input);
+    assert.equal(fold.status, 409);
+    assert.equal(fold.response.code, "ambiguous_time");
+    assert.deepEqual(fold.response.choices.map(({ occurrence, instant }) => [occurrence, instant]), [
+        ["earlier", "2026-11-01T07:30:00Z"],
+        ["later", "2026-11-01T08:30:00Z"],
+    ]);
+    const later = await natalRequest("resolve-time", { ...input, occurrence: "later" });
+    assert.equal(later.status, 200);
+    assert.equal(later.response.instant, "2026-11-01T08:30:00Z");
+    const gap = await natalRequest("resolve-time", { ...input, localTime: "2026-03-08T02:30" });
+    assert.equal(gap.status, 422);
+    assert.equal(gap.response.code, "nonexistent_time");
+});
+
+test("Natal charts return engine axes and the requested house system", async () => {
+    const input = { instant, ...denver };
+    const [wholeSign, placidus] = await Promise.all([
+        natalRequest("chart", { ...input, houseSystem: "whole-sign" }),
+        natalRequest("chart", { ...input, houseSystem: "placidus" }),
+    ]);
+    assert.equal(wholeSign.status, 200);
+    assert.equal(placidus.status, 200);
+    assert.equal(wholeSign.response.engineVersion, "0.12.0");
+    assert.equal(wholeSign.response.timePolicy, "utc-to-tt");
+    assert.equal(wholeSign.response.houseSystem, "whole-sign");
+    assert.equal(wholeSign.response.houseCusps[0] % 30, 0);
+    assert.notEqual(wholeSign.response.ascendant, wholeSign.response.houseCusps[0]);
+    assert.notEqual(wholeSign.response.midheaven, wholeSign.response.houseCusps[9]);
+    assert.ok(Math.abs(wholeSign.response.ascendant - placidus.response.ascendant) < 1e-9);
+    assert.ok(Math.abs(wholeSign.response.midheaven - placidus.response.midheaven) < 1e-9);
+});
+
+test("The natal endpoint preserves the archived clockwise polar cusps", async () => {
+    // The three tropical reversed fixtures per system from the v0.12 Astro-3D replay.
+    // UTC instants are the original UT1 instants converted with the v0.12 time model.
+    const cases = [
+        { latitude: 80, instant: "2055-05-11T04:00:07.807941Z", regiomontanus: 5 },
+        { latitude: 89, instant: "2055-05-11T04:00:07.807941Z", regiomontanus: 4 },
+        { latitude: 89, instant: "2055-05-11T08:00:07.808076Z", regiomontanus: 4 },
+    ];
+    const circle = (angle) => (angle % 360 + 360) % 360;
+    for (const houseSystem of ["regiomontanus", "campanus"]) {
+        for (const { latitude, instant, regiomontanus } of cases) {
+            const chart = await natalRequest("chart", { latitude, longitude: 0, instant, houseSystem });
+            assert.equal(chart.status, 200);
+            const { ascendant, midheaven, houseCusps, longitudes } = chart.response;
+            assert.equal(ascendant, houseCusps[0]);
+            assert.equal(midheaven, houseCusps[9]);
+            const widths = houseCusps.map((cusp, i) => circle(cusp - houseCusps[(i + 1) % 12]));
+            assert.ok(Math.abs(widths.reduce((sum, value) => sum + value, 0) - 360) < 1e-8);
+            const moonHouse = houseCusps.findIndex((cusp, i) => circle(cusp - longitudes.Moon) < widths[i]) + 1;
+            assert.equal(moonHouse, houseSystem === "campanus" ? 6 : regiomontanus);
+        }
+    }
+});
+
+test("An unavailable polar house system returns an explicit error", async () => {
+    const chart = await natalRequest("chart", { instant, latitude: 80, longitude: 0, houseSystem: "koch" });
+    assert.equal(chart.status, 422);
+    assert.equal(chart.response.code, "house_unavailable");
+});
