@@ -13,7 +13,12 @@ from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
 
-from ephemeris_service.server import NatalServer, RequestError, resolve_time
+from ephemeris_service.server import (
+    UTC_TIMESCALE,
+    NatalServer,
+    RequestError,
+    resolve_time,
+)
 
 
 class ResolveTimeTest(TestCase):
@@ -134,10 +139,44 @@ class ChartServiceTest(TestCase):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
+        self.assertEqual(chart["engineVersion"], "0.14.0")
         self.assertEqual(len(chart["longitudes"]), 10)
         self.assertEqual(len(chart["houseCusps"]), 12)
+        self.assertNotIn("lunarNodes", chart)
         self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
         self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
+
+    def test_opt_in_node_models_use_the_resolved_birth_instant(self):
+        instant = "2000-01-15T19:00:00Z"
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        payload = {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+        }
+        longitudes = {}
+        for model in ("mean", "true"):
+            with self.subTest(model=model):
+                status, chart = self._post("chart", {**payload, "lunarNodes": model})
+                self.assertEqual(status, HTTPStatus.OK)
+                reference = self.engine.calculate_julian_date(
+                    float(epoch.whole),
+                    40.7,
+                    -105.1,
+                    scale="tt",
+                    fraction=float(epoch.tt_fraction),
+                    house_system="whole-sign",
+                    lunar_nodes=model,
+                )
+                pair = chart["lunarNodes"]
+                self.assertEqual(
+                    pair, {"model": model, **reference.lunar_node_longitudes[model]}
+                )
+                self.assertAlmostEqual((pair["south"] - pair["north"]) % 360, 180)
+                self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+                longitudes[model] = pair["north"]
+        self.assertNotAlmostEqual(longitudes["mean"], longitudes["true"])
 
     def test_pre_1972_preserves_the_documented_ut1_approximation(self):
         instant = "1900-01-01T00:00:00Z"
@@ -148,15 +187,24 @@ class ChartServiceTest(TestCase):
                 "latitude": 40,
                 "longitude": 0,
                 "houseSystem": "porphyry",
+                "lunarNodes": "true",
             },
         )
         reference = self.engine.calculate(
-            datetime.fromisoformat(instant), 40, 0, house_system="porphyry"
+            datetime.fromisoformat(instant),
+            40,
+            0,
+            house_system="porphyry",
+            lunar_nodes="true",
         )
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
         self.assertEqual(chart["longitudes"], reference.planet_longitudes)
         self.assertEqual(chart["houseCusps"], reference.house_cusps)
+        self.assertEqual(
+            chart["lunarNodes"],
+            {"model": "true", **reference.lunar_node_longitudes["true"]},
+        )
 
     def test_clockwise_systems_and_unavailable_polar_system(self):
         polar = {"instant": "2055-05-11T04:00:00Z", "latitude": 80, "longitude": 0}
@@ -188,8 +236,11 @@ class ChartServiceTest(TestCase):
             ({"latitude": True}, "invalid_latitude"),
             ({"longitude": 181}, "invalid_longitude"),
             ({"instant": "1530-01-01T00:00:00Z"}, "date_out_of_range"),
+            ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
+            ({"lunarNodes": None}, "invalid_lunar_nodes"),
+            ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),
         ):
-            with self.subTest(code=code):
+            with self.subTest(payload=delta, code=code):
                 status, error = self._post("chart", {**payload, **delta})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)

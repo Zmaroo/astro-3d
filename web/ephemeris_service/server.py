@@ -9,7 +9,7 @@ from functools import cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
-from typing import cast
+from typing import Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import chart_ephemeris
@@ -23,7 +23,7 @@ from chart_ephemeris.engine import HouseSystem
 from skyfield.api import load
 from skyfield.errors import EphemerisRangeError
 
-ENGINE_VERSION = "0.12.0"
+ENGINE_VERSION = "0.14.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 HOUSE_SYSTEMS = (
     "placidus",
@@ -178,6 +178,10 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
     if raw_system not in HOUSE_SYSTEMS:
         raise _invalid("invalid_house_system", "Select a supported house system.")
     house_system = cast(HouseSystem, raw_system)
+    raw_nodes = payload.get("lunarNodes")
+    if "lunarNodes" in payload and raw_nodes not in ("mean", "true"):
+        raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
+    lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
 
     try:
         if instant >= MODERN_UTC_START:
@@ -189,13 +193,18 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
                 scale="tt",
                 fraction=float(epoch.tt_fraction),
                 house_system=house_system,
+                lunar_nodes=lunar_nodes,
             )
             time_policy = "utc-to-tt"
         else:
             # Before the modern leap-second scale, treat the resolved civil
             # instant as UT1 and let the engine model the TT offset.
             chart = engine.calculate(
-                instant, latitude, longitude, house_system=house_system
+                instant,
+                latitude,
+                longitude,
+                house_system=house_system,
+                lunar_nodes=lunar_nodes,
             )
             time_policy = "civil-time-as-ut1"
     except (
@@ -218,7 +227,7 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
             "This birth date is outside the supported JPL DE440 ephemeris range.",
         ) from exc
 
-    return {
+    result: dict[str, object] = {
         "instant": _utc_string(instant),
         "houseSystem": house_system,
         "longitudes": chart.planet_longitudes,
@@ -229,6 +238,14 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
         "deltaTSeconds": chart.delta_t_seconds,
         "timePolicy": time_policy,
     }
+    if lunar_nodes is not None:
+        pair = chart.lunar_node_longitudes[lunar_nodes]
+        result["lunarNodes"] = {
+            "model": lunar_nodes,
+            "north": pair["north"],
+            "south": pair["south"],
+        }
+    return result
 
 
 class NatalServer(ThreadingHTTPServer):

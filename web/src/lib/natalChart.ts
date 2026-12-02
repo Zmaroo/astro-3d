@@ -16,6 +16,18 @@ export function isHouseSystem(value: unknown): value is HouseSystem {
     return HOUSE_SYSTEMS.some(({ id }) => id === value);
 }
 
+export type LunarNodeModel = "mean" | "true";
+
+export function isLunarNodeModel(value: unknown): value is LunarNodeModel {
+    return value === "mean" || value === "true";
+}
+
+export interface NatalLunarNodes {
+    model: LunarNodeModel;
+    north: number;
+    south: number;
+}
+
 export type TimeOccurrence = "earlier" | "later";
 
 export interface BirthTimeChoice {
@@ -37,6 +49,7 @@ export interface NatalChartResponse {
     houseCusps: number[];
     ascendant: number;
     midheaven: number;
+    lunarNodes?: NatalLunarNodes;
     engineVersion: string;
     deltaTSeconds: number;
     timePolicy: "utc-to-tt" | "civil-time-as-ut1";
