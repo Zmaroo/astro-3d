@@ -20,6 +20,7 @@ from chart_ephemeris import (
     PlacidusUnavailable,
     QuadrantHousesUnavailable,
 )
+from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
 from chart_ephemeris.engine import HouseSystem
 from chart_ephemeris.timescale import time_from_ut1
 from skyfield.api import load
@@ -46,6 +47,7 @@ HOUSE_SYSTEMS = (
     "regiomontanus",
     "campanus",
 )
+ZODIAC_MODES = ("tropical", "lahiri", "fagan-bradley")
 UTC_TIMESCALE = load.timescale(builtin=True)
 MODERN_UTC_START = datetime(1972, 1, 1, tzinfo=UTC)
 LOCAL_TIME = re.compile(
@@ -210,6 +212,12 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
     if raw_system not in HOUSE_SYSTEMS:
         raise _invalid("invalid_house_system", "Select a supported house system.")
     house_system = cast(HouseSystem, raw_system)
+    zodiac_mode = payload.get("zodiac", "tropical")
+    if zodiac_mode not in ZODIAC_MODES:
+        raise _invalid("invalid_zodiac", "Choose Tropical, Lahiri, or Fagan–Bradley.")
+    zodiac: Zodiac = "tropical" if zodiac_mode == "tropical" else "sidereal"
+    ayanamsa = None if zodiac == "tropical" else cast(Ayanamsa, zodiac_mode)
+
     raw_nodes = payload.get("lunarNodes")
     if "lunarNodes" in payload and raw_nodes not in ("mean", "true"):
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
@@ -230,6 +238,8 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
                 scale="tt",
                 fraction=float(epoch.tt_fraction),
                 house_system=house_system,
+                zodiac=zodiac,
+                ayanamsa=ayanamsa,
                 lunar_nodes=lunar_nodes,
                 asteroid_names=asteroid_names,
                 include_speeds=bool(asteroid_names),
@@ -244,6 +254,8 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
                 latitude,
                 longitude,
                 house_system=house_system,
+                zodiac=zodiac,
+                ayanamsa=ayanamsa,
                 lunar_nodes=lunar_nodes,
                 asteroid_names=asteroid_names,
                 include_speeds=bool(asteroid_names),
@@ -273,10 +285,12 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
     result: dict[str, object] = {
         "instant": _utc_string(instant),
         "houseSystem": house_system,
+        "zodiac": zodiac_mode,
         "longitudes": chart.planet_longitudes,
         "houseCusps": chart.house_cusps,
         "ascendant": chart.ascendant,
         "midheaven": chart.midheaven,
+        "moonFraction": chart.moon_fraction,
         "engineVersion": chart_ephemeris.__version__,
         "deltaTSeconds": chart.delta_t_seconds,
         "timePolicy": time_policy,

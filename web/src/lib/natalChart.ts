@@ -17,6 +17,18 @@ export function isHouseSystem(value: unknown): value is HouseSystem {
     return HOUSE_SYSTEMS.some(({ id }) => id === value);
 }
 
+export const ZODIAC_MODES = [
+    { id: "tropical", label: "Tropical" },
+    { id: "lahiri", label: "Lahiri sidereal" },
+    { id: "fagan-bradley", label: "Fagan–Bradley sidereal" },
+] as const;
+
+export type ZodiacMode = typeof ZODIAC_MODES[number]["id"];
+
+export function isZodiacMode(value: unknown): value is ZodiacMode {
+    return ZODIAC_MODES.some(({ id }) => id === value);
+}
+
 export type LunarNodeModel = "mean" | "true";
 
 export function isLunarNodeModel(value: unknown): value is LunarNodeModel {
@@ -46,10 +58,12 @@ export interface NatalApiError {
 export interface NatalChartResponse {
     instant: string;
     houseSystem: HouseSystem;
+    zodiac: ZodiacMode;
     longitudes: Record<PlanetName | "Pluto", number>;
     houseCusps: number[];
     ascendant: number;
     midheaven: number;
+    moonFraction: number;
     lunarNodes?: NatalLunarNodes;
     asteroids?: NatalSmallBodyPositions;
     unavailableAsteroids?: NatalSmallBodyName[];

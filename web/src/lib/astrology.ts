@@ -197,7 +197,7 @@ export function computeChart(input: { date: Date; lat: number; lon: number }): C
 
 /** Apply the chart display's sign, house, and aspect rules after wrapping positions into [0, 360). */
 export function chartFromPositions(
-    longitudes: Readonly<Record<PlanetName, number>>,
+    longitudes: Readonly<Record<PlanetName, number> & { Pluto?: number }>,
     cusps: readonly number[],
     angles?: Pick<ChartResult, "ascendant" | "midheaven">,
     lunarNodes?: NatalLunarNodes,

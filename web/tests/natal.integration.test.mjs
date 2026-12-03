@@ -62,6 +62,29 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.ok(Math.abs(wholeSign.response.midheaven - placidus.response.midheaven) < 1e-9);
 });
 
+test("Natal charts forward each zodiac and return Pluto and lunar illumination", async () => {
+    const input = { instant, ...denver, houseSystem: "whole-sign" };
+    const modes = ["tropical", "lahiri", "fagan-bradley"];
+    const [legacy, ...charts] = await Promise.all([
+        natalRequest("chart", input),
+        ...modes.map((zodiac) => natalRequest("chart", { ...input, zodiac })),
+    ]);
+    assert.deepEqual(legacy, charts[0]);
+    for (const [index, chart] of charts.entries()) {
+        assert.equal(chart.status, 200);
+        assert.equal(chart.response.zodiac, modes[index]);
+        assert.equal(chart.response.houseCusps[0] % 30, 0);
+        assert.ok(chart.response.longitudes.Pluto >= 0 && chart.response.longitudes.Pluto < 360);
+        assert.ok(chart.response.moonFraction > 0 && chart.response.moonFraction < 1);
+        assert.equal(chart.response.moonFraction, legacy.response.moonFraction);
+    }
+    assert.equal(new Set(charts.map(({ response }) => response.longitudes.Pluto)).size, 3);
+
+    const invalid = await natalRequest("chart", { ...input, zodiac: "sidereal" });
+    assert.equal(invalid.status, 422);
+    assert.equal(invalid.response.code, "invalid_zodiac");
+});
+
 test("The natal endpoint returns only the selected lunar node pair", async () => {
     const input = { instant, ...denver, houseSystem: "placidus" };
     const [off, mean, truth] = await Promise.all([

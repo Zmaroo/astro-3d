@@ -34,6 +34,8 @@ Start Next.js in a second terminal and open [the local birth chart form](http://
 
 Enter the local birth time and the birthplace's IANA zone, such as `America/Denver`. The service asks for a choice when the local time occurs twice and reports skipped times. Shared links store the resolved UTC instant and use the birthplace zone for display. Legacy links open a prefilled form to resolve the birth instant. For modern UTC, the service uses the engine's pinned Skyfield leap-second table to obtain TT and the engine derives UT1. Before 1972, the app identifies its use of the resolved civil instant as an approximation to UT1. [Python zoneinfo](https://docs.python.org/3.14/library/zoneinfo.html) · [Skyfield time scales](https://rhodesmill.org/skyfield/time.html)
 
+Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the birth chart form. Shared links preserve the choice in `zodiac`. Links and API requests that omit it use Tropical. The chart API accepts `"tropical"`, `"lahiri"`, and `"fagan-bradley"`. The results include Pluto's placement and show the engine's `moonFraction` as the percentage of the Moon's visible disk illuminated at the birth instant.
+
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
 
 ## Asteroids

@@ -157,6 +157,53 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
         self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
 
+    def test_zodiac_modes_and_illumination_match_the_engine(self):
+        instant = "2000-01-15T19:00:00Z"
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        payload = {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+            "lunarNodes": "true",
+        }
+        default = self._post("chart", payload)
+        self.assertEqual(
+            default, self._post("chart", {**payload, "zodiac": "tropical"})
+        )
+        fractions = set()
+        pluto = set()
+        for mode in ("tropical", "lahiri", "fagan-bradley"):
+            with self.subTest(zodiac=mode):
+                sidereal = mode != "tropical"
+                status, chart = self._post("chart", {**payload, "zodiac": mode})
+                reference = self.engine.calculate_julian_date(
+                    float(epoch.whole),
+                    40.7,
+                    -105.1,
+                    scale="tt",
+                    fraction=float(epoch.tt_fraction),
+                    house_system="whole-sign",
+                    zodiac="sidereal" if sidereal else "tropical",
+                    ayanamsa=mode if sidereal else None,
+                    lunar_nodes="true",
+                )
+                self.assertEqual(status, HTTPStatus.OK)
+                self.assertEqual(chart["zodiac"], mode)
+                self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+                self.assertEqual(chart["houseCusps"], reference.house_cusps)
+                self.assertEqual(chart["ascendant"], reference.ascendant)
+                self.assertEqual(chart["midheaven"], reference.midheaven)
+                self.assertEqual(chart["moonFraction"], reference.moon_fraction)
+                self.assertEqual(
+                    chart["lunarNodes"],
+                    {"model": "true", **reference.lunar_node_longitudes["true"]},
+                )
+                pluto.add(chart["longitudes"]["Pluto"])
+                fractions.add(chart["moonFraction"])
+        self.assertEqual(len(pluto), 3)
+        self.assertEqual(len(fractions), 1)
+
     def test_opt_in_node_models_use_the_resolved_birth_instant(self):
         instant = "2000-01-15T19:00:00Z"
         epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
@@ -198,6 +245,7 @@ class ChartServiceTest(RunningChartServiceTest):
                 "latitude": 40,
                 "longitude": 0,
                 "houseSystem": "porphyry",
+                "zodiac": "fagan-bradley",
                 "lunarNodes": "true",
             },
         )
@@ -206,10 +254,14 @@ class ChartServiceTest(RunningChartServiceTest):
             40,
             0,
             house_system="porphyry",
+            zodiac="sidereal",
+            ayanamsa="fagan-bradley",
             lunar_nodes="true",
         )
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
+        self.assertEqual(chart["zodiac"], "fagan-bradley")
+        self.assertEqual(chart["moonFraction"], reference.moon_fraction)
         self.assertEqual(chart["longitudes"], reference.planet_longitudes)
         self.assertEqual(chart["houseCusps"], reference.house_cusps)
         self.assertEqual(
@@ -247,6 +299,9 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"latitude": True}, "invalid_latitude"),
             ({"longitude": 181}, "invalid_longitude"),
             ({"instant": "1530-01-01T00:00:00Z"}, "date_out_of_range"),
+            ({"zodiac": "sidereal"}, "invalid_zodiac"),
+            ({"zodiac": None}, "invalid_zodiac"),
+            ({"zodiac": ["lahiri"]}, "invalid_zodiac"),
             ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
             ({"lunarNodes": None}, "invalid_lunar_nodes"),
             ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),

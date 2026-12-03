@@ -8,8 +8,8 @@ import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type NatalSmallB
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
-    HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel,
-    type HouseSystem, type LunarNodeModel, type NatalApiError, type NatalChartResponse,
+    HOUSE_SYSTEMS, ZODIAC_MODES, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    type HouseSystem, type LunarNodeModel, type NatalApiError, type NatalChartResponse, type ZodiacMode,
 } from "@/lib/natalChart";
 
 interface NatalChartInput {
@@ -18,6 +18,7 @@ interface NatalChartInput {
     latitude: number;
     longitude: number;
     houseSystem: HouseSystem;
+    zodiac: ZodiacMode;
     lunarNodes?: LunarNodeModel;
     asteroids: NatalSmallBodyName[];
 }
@@ -113,10 +114,11 @@ function ChartResultContent() {
     const lat = params.get("lat");
     const lon = params.get("lon");
     const houseSystem = params.get("house");
+    const zodiac = params.get("zodiac") ?? "tropical";
     const nodes = params.get("nodes");
     const asteroids = selectedAsteroidNames(params);
     const legacyDate = params.get("date");
-    const editValues = { tz: timeZone, lat, lon, house: houseSystem, nodes };
+    const editValues = { tz: timeZone, lat, lon, house: houseSystem, zodiac, nodes };
     const editHref = editChartLink({ date: legacyDate, ...editValues }, asteroids);
 
     if (!instant && legacyDate) {
@@ -132,6 +134,14 @@ function ChartResultContent() {
     ) {
         return <ChartError message="This link is missing valid birth details. Check the birth time, time zone, coordinates, and house system." editHref={editHref} />;
     }
+    if (!isZodiacMode(zodiac)) {
+        return (
+            <ChartError
+                message="This link has an invalid zodiac. Choose Tropical, Lahiri, or Fagan–Bradley in the birth details."
+                editHref={editChartLink({ date: localDateTime(instant, timeZone), ...editValues, zodiac: null }, asteroids)}
+            />
+        );
+    }
     if (nodes !== null && !isLunarNodeModel(nodes)) {
         return (
             <ChartError
@@ -143,14 +153,14 @@ function ChartResultContent() {
 
     return (
         <NatalChart
-            key={JSON.stringify([instant, timeZone, latitude, longitude, houseSystem, nodes, asteroids])}
-            input={{ instant, timeZone, latitude, longitude, houseSystem, lunarNodes: nodes ?? undefined, asteroids }}
+            key={JSON.stringify([instant, timeZone, latitude, longitude, houseSystem, zodiac, nodes, asteroids])}
+            input={{ instant, timeZone, latitude, longitude, houseSystem, zodiac, lunarNodes: nodes ?? undefined, asteroids }}
         />
     );
 }
 
 function NatalChart({ input }: { input: NatalChartInput }) {
-    const { instant, timeZone, latitude, longitude, houseSystem, lunarNodes, asteroids } = input;
+    const { instant, timeZone, latitude, longitude, houseSystem, zodiac, lunarNodes, asteroids } = input;
     const [load, setLoad] = useState<LoadState>({ status: "loading" });
     const [shareStatus, setShareStatus] = useState("");
 
@@ -162,7 +172,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        instant, latitude, longitude, houseSystem, lunarNodes,
+                        instant, latitude, longitude, houseSystem, zodiac, lunarNodes,
                         ...(asteroids.length ? { asteroids } : {}),
                     }),
                     signal: controller.signal,
@@ -173,12 +183,11 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                     setLoad({ status: "error", error: data });
                     return;
                 }
-                if (!result.ok || data.lunarNodes?.model !== lunarNodes) {
+                if (!result.ok || data.zodiac !== zodiac || data.lunarNodes?.model !== lunarNodes) {
                     throw new Error("Unexpected natal chart response");
                 }
-                const { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune } = data.longitudes;
                 const chart = chartFromPositions(
-                    { Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune },
+                    data.longitudes,
                     data.houseCusps,
                     { ascendant: data.ascendant, midheaven: data.midheaven },
                     data.lunarNodes,
@@ -196,7 +205,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
         }
         void fetchChart();
         return () => controller.abort();
-    }, [instant, latitude, longitude, houseSystem, lunarNodes, asteroids]);
+    }, [instant, latitude, longitude, houseSystem, zodiac, lunarNodes, asteroids]);
 
     const handleShare = async () => {
         try {
@@ -211,14 +220,14 @@ function NatalChart({ input }: { input: NatalChartInput }) {
     if (load.status === "error") {
         const place = { tz: timeZone, lat: String(latitude), lon: String(longitude) };
         const editHref = editChartLink({
-            date: localDateTime(instant, timeZone), ...place, house: houseSystem, nodes: lunarNodes ?? null,
+            date: localDateTime(instant, timeZone), ...place, house: houseSystem, zodiac, nodes: lunarNodes ?? null,
         }, asteroids);
         const nodeParams: Record<string, string> = lunarNodes ? { nodes: lunarNodes } : {};
         const alternatives = load.error.code === "house_unavailable"
             ? HOUSE_SYSTEMS.filter(({ id }) => id !== houseSystem && (id === "porphyry" || id === "whole-sign"))
                 .map(({ id, label }) => ({
                     label: `Use ${label}`,
-                    href: `/chart/result?${appendAsteroids(new URLSearchParams({ instant, ...place, house: id, ...nodeParams }), asteroids)}`,
+                    href: `/chart/result?${appendAsteroids(new URLSearchParams({ instant, ...place, house: id, zodiac, ...nodeParams }), asteroids)}`,
                 }))
             : [];
         return <ChartError message={load.error.message} editHref={editHref} alternatives={alternatives} />;
@@ -232,6 +241,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
     const midheaven = getZodiacSign(chart.midheaven);
     const risingInterp = getSignInterpretation(rising.sign);
     const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === response.houseSystem)?.label;
+    const zodiacLabel = ZODIAC_MODES.find(({ id }) => id === response.zodiac)?.label;
     const nodePlacements = chart.lunarNodes;
     const asteroidPlacements = chart.asteroids ?? [];
     const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
@@ -248,6 +258,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                             <time dateTime={response.instant}>{formatBirthTime(response.instant, timeZone)}</time>
                             {` (${timeZone})`}
                         </p>
+                        <p className="text-sm text-neutral-400 mt-1">{zodiacLabel} zodiac</p>
                         {response.timePolicy === "civil-time-as-ut1" && (
                             <p className="text-xs text-neutral-400 mt-1">Historical civil time is treated as approximate UT1.</p>
                         )}
@@ -284,6 +295,9 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                                 <p className="text-neutral-300 leading-relaxed">
                                     {moon?.sign && getSignInterpretation(moon.sign)} {getPlanetInterpretation("Moon")}
                                 </p>
+                                <p className="mt-2 text-sm text-neutral-400">
+                                    Moon illumination {(response.moonFraction * 100).toFixed(1)}%
+                                </p>
                             </div>
 
                             <div>
@@ -314,7 +328,7 @@ function NatalChart({ input }: { input: NatalChartInput }) {
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="text-left text-neutral-500 border-b border-white/10">
-                                        <th className="pb-2">Planet</th>
+                                        <th className="pb-2">Body</th>
                                         <th className="pb-2">Sign</th>
                                         <th className="pb-2 text-right">Deg</th>
                                         <th className="pb-2 text-right">House</th>
