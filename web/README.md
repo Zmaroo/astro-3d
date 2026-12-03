@@ -22,7 +22,7 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.20 wheel into a Python 3.12+ virtual environment. Build the wheel from the pinned engine checkout with `python -m pip wheel --no-deps --wheel-dir dist .`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.20 source](https://github.com/Zmaroo/chart-ephemeris/tree/1edd1cadbed2fd06e72337eae2b65f8dac41dbdc)
+From `web`, install the private Chart Ephemeris v0.20 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.20 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.20.0)
 
 ```bash
 python3 -m venv .venv
@@ -50,7 +50,9 @@ CHART_EPHEMERIS_HISTORICAL_KERNEL=/path/to/naif-de441-historical.bsp \
 
 Choose the historical date option for an explicitly recorded calendar and time scale. Enter the date and time as `1500-07-01T12:00` or use astronomical year numbering for BCE records. Enter `0000` for 1 BCE and `-0584` for 585 BCE. Choose Julian or proleptic Gregorian as recorded, and UT1 for Universal Time or TT for Terrestrial Time. Shared links preserve the historical date, calendar, and time scale. The chart result shows the selected kernel and applied ΔT. [Historical Earth-rotation estimates](https://ssd.jpl.nasa.gov/horizons/manual.html#long_term)
 
-Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 profile and uses DE440 from that boundary forward. For a UT1 input, the service uses the standard clock to determine which side of the boundary the epoch falls on. The DE441 chart calculation uses the engine’s automatic `de441-adjusted` model. The earliest supported epoch is JD 1465026.5 TDB, January 2, 702 BCE in the proleptic Gregorian calendar. Small bodies requested outside their kernel coverage appear as unavailable. The animated overlay uses DE440 and the modern asteroid kernels. [Engine clock selection and validation](https://github.com/Zmaroo/chart-ephemeris/blob/1edd1cadbed2fd06e72337eae2b65f8dac41dbdc/ephemeris-provenance/README.md#automatic-de441-clock-selection)
+Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 profile and uses DE440 from that boundary forward. Explicit historical dates and resolved pre-1972 civil times use the same `de441-adjusted` clock with either kernel. For UT1 inputs, the service uses that clock to compute the TT used for kernel selection. The switch corresponds to approximately December 31, 1549 at 23:56:41.978508 UT1 in the proleptic Gregorian calendar. Modern UTC inputs use the standard clock. [1550 benchmark and provenance](https://github.com/Zmaroo/chart-ephemeris/blob/54902b4a6b21bfae5a14f64e7c2ff2d4f34024d0/ephemeris-provenance/README.md#shared-clock-at-the-1550-handoff)
+
+The earliest supported epoch is JD 1465026.5 TDB, January 2, 702 BCE in the proleptic Gregorian calendar. Small bodies requested outside their kernel coverage appear as unavailable. The animated overlay uses DE440 and the modern asteroid kernels.
 
 The natal endpoint accepts an explicit `historical` object with `dateTime`, `calendar` (`"gregorian"` or `"julian"`), and `scale` (`"ut1"` or `"tt"`) in place of `instant`. It returns the two-part Julian date for that input in `historical`, plus the kernel fingerprint, model, and applied ΔT. To require the configured DE441 cases during API integration tests, set `ASTRO_3D_TEST_REQUIRE_HISTORICAL=1` when running `npm test`.
 

@@ -269,26 +269,37 @@ test("Historical calendars route BCE and pre-1550 charts through the pinned DE44
     assert.equal(early.response.code, "date_out_of_range");
 });
 
-test("The DE441 to DE440 handoff preserves subsecond precision and validates historical dates", async () => {
-    const input = { ...denver, houseSystem: "equal" };
-    const atCutoff = { dateTime: "1550-01-01T00:00:00", calendar: "gregorian", scale: "tt" };
-    const at = await natalRequest("chart", { ...input, historical: atCutoff });
-    assert.equal(at.status, 200);
-    assert.equal(at.response.kernel.name, "DE440");
-    const before = await natalRequest("chart", {
-        ...input,
-        historical: { ...atCutoff, dateTime: "1549-12-31T23:59:59.999999" },
-    });
-    if (requireHistorical || before.response.code !== "historical_kernel_unavailable") {
+test("The DE441 to DE440 handoff uses one clock and preserves subsecond precision", async () => {
+    const input = { ...denver, houseSystem: "placidus" };
+    for (const [scale, beforeDate, afterDate] of [
+        ["tt", "1549-12-31T23:59:59.999999", "1550-01-01T00:00:00"],
+        ["ut1", "1549-12-31T23:56:41.978508", "1549-12-31T23:56:41.978509"],
+    ]) {
+        const chartAt = (dateTime) => natalRequest("chart", {
+            ...input,
+            historical: { dateTime, calendar: "gregorian", scale },
+        });
+        const [before, after] = await Promise.all([chartAt(beforeDate), chartAt(afterDate)]);
+        assert.equal(after.status, 200);
+        assert.equal(after.response.kernel.name, "DE440");
+        assert.equal(after.response.deltaTModel, "de441-adjusted");
+        if (!requireHistorical && before.response.code === "historical_kernel_unavailable") {
+            assert.equal(before.status, 422);
+            continue;
+        }
         assert.equal(before.status, 200);
         assert.equal(before.response.kernel.name, "DE441");
-        assert.ok(Math.abs(before.response.longitudes.Moon - at.response.longitudes.Moon) < 0.001);
-    } else {
-        assert.equal(before.status, 422);
+        assert.equal(before.response.deltaTModel, "de441-adjusted");
+        assert.ok(Math.abs(before.response.deltaTSeconds - after.response.deltaTSeconds) < 1e-7);
+        assert.ok(Math.abs(before.response.longitudes.Moon - after.response.longitudes.Moon) < 0.001);
+        for (const [index, cusp] of before.response.houseCusps.entries()) {
+            const difference = (after.response.houseCusps[index] - cusp + 540) % 360 - 180;
+            assert.ok(Math.abs(difference) * 3600 < 0.001, `${scale} cusp ${index + 1}`);
+        }
     }
     const invalid = await natalRequest("chart", {
         ...input,
-        historical: { ...atCutoff, dateTime: "1500-02-29T12:00" },
+        historical: { dateTime: "1500-02-29T12:00", calendar: "gregorian", scale: "tt" },
     });
     assert.equal(invalid.status, 422);
     assert.equal(invalid.response.code, "invalid_historical_time");

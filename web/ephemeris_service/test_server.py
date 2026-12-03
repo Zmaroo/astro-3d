@@ -261,10 +261,13 @@ class ChartServiceTest(RunningChartServiceTest):
                 "lunarNodes": "true",
             },
         )
-        reference = self.engine.calculate(
-            datetime.fromisoformat(instant),
+        reference = self.engine.calculate_julian_date(
+            2415020,
             40,
             0,
+            scale="ut1",
+            fraction=0.5,
+            delta_t_model="de441-adjusted",
             house_system="porphyry",
             zodiac="sidereal",
             ayanamsa="fagan-bradley",
@@ -272,6 +275,8 @@ class ChartServiceTest(RunningChartServiceTest):
         )
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
+        self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+        self.assertEqual(chart["deltaTSeconds"], reference.delta_t_seconds)
         self.assertEqual(chart["zodiac"], "fagan-bradley")
         self.assertEqual(chart["moonFraction"], reference.moon_fraction)
         self.assertEqual(chart["longitudes"], reference.planet_longitudes)
@@ -450,27 +455,37 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
         self.assertEqual(chart["deltaTModel"], "de441-adjusted")
 
-    def test_tt_handoff_preserves_subsecond_precision(self):
-        for date_time, name in (
-            ("1549-12-31T23:59:59.999999", "DE441"),
-            ("1550-01-01T00:00", "DE440"),
+    def test_shared_clock_preserves_subsecond_handoff_and_cusp_continuity(self):
+        payload = {"latitude": 40, "longitude": 0, "houseSystem": "placidus"}
+        for scale, before, after in (
+            ("tt", "1549-12-31T23:59:59.999999", "1550-01-01T00:00:00"),
+            # The adjusted clock places the TT cutoff between these UT1 microseconds.
+            ("ut1", "1549-12-31T23:56:41.978508", "1549-12-31T23:56:41.978509"),
         ):
-            with self.subTest(date_time=date_time):
-                status, chart = self._post(
-                    "chart",
-                    {
-                        "historical": {
-                            "dateTime": date_time,
-                            "calendar": "gregorian",
-                            "scale": "tt",
-                        },
-                        "latitude": 40,
-                        "longitude": 0,
-                        "houseSystem": "porphyry",
-                    },
+            with self.subTest(scale=scale):
+                charts = []
+                for date_time, name in ((before, "DE441"), (after, "DE440")):
+                    birth = {"dateTime": date_time, "calendar": "gregorian", "scale": scale}
+                    status, chart = self._post("chart", {**payload, "historical": birth})
+                    self.assertEqual(status, HTTPStatus.OK, chart)
+                    self.assertEqual(chart["kernel"]["name"], name)
+                    self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+                    charts.append(chart)
+                    if scale == "ut1":
+                        instant = date_time + "Z"
+                        status, civil = self._post("chart", {**payload, "instant": instant})
+                        self.assertEqual(status, HTTPStatus.OK, civil)
+                        self.assertEqual(civil["instant"], instant)
+                        self.assertEqual(civil["timePolicy"], "civil-time-as-ut1")
+                        for key in ("kernel", "deltaTModel", "deltaTSeconds", "houseCusps"):
+                            self.assertEqual(civil[key], chart[key], key)
+                self.assertAlmostEqual(
+                    charts[0]["deltaTSeconds"], charts[1]["deltaTSeconds"], places=7
                 )
-                self.assertEqual(status, HTTPStatus.OK, chart)
-                self.assertEqual(chart["kernel"]["name"], name)
+                for first, second in zip(
+                    charts[0]["houseCusps"], charts[1]["houseCusps"], strict=True
+                ):
+                    self.assertLess(abs((second - first + 180) % 360 - 180) * 3600, 0.001)
 
     def test_historical_input_validation_and_range(self):
         payload = {"latitude": 40, "longitude": 0, "houseSystem": "porphyry"}

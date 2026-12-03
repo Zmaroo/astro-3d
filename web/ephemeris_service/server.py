@@ -25,6 +25,7 @@ from chart_ephemeris import (
 from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
 from chart_ephemeris.engine import HouseSystem
 from chart_ephemeris.timescale import (
+    DeltaTModel,
     JulianDateScale,
     time_from_julian_date,
     time_from_ut1,
@@ -38,6 +39,7 @@ ENGINE_VERSION = "0.20.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
+HISTORICAL_DELTA_T_MODEL: DeltaTModel = "de441-adjusted"
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
     "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
@@ -280,8 +282,8 @@ def calculate_chart(
     engine: Ephemeris,
     historical_engine: Ephemeris | None = None,
 ) -> dict[str, object]:
-    historical = None
-    instant = None
+    delta_t_model: DeltaTModel = HISTORICAL_DELTA_T_MODEL
+    scale: JulianDateScale
     birth: dict[str, object]
     if "historical" in payload:
         if "instant" in payload:
@@ -289,21 +291,27 @@ def calculate_chart(
                 "invalid_historical_time", "Choose either a historical date or a resolved birth time."
             )
         historical = _historical_epoch(payload["historical"])
-        epoch = time_from_julian_date(
-            historical["julianDate"], historical["fraction"], scale=historical["scale"]
-        )
-        time_policy = f"historical-{historical['scale']}"
+        jd, fraction = historical["julianDate"], historical["fraction"]
+        scale = historical["scale"]
+        time_policy = f"historical-{scale}"
         birth = {"historical": historical}
     else:
         instant = _resolved_instant(payload.get("instant"))
         birth = {"instant": _utc_string(instant)}
         if instant >= MODERN_UTC_START:
-            epoch = UTC_TIMESCALE.from_datetime(instant)
+            utc_epoch = UTC_TIMESCALE.from_datetime(instant)
+            jd, fraction = float(utc_epoch.whole), float(utc_epoch.tt_fraction)
+            scale = "tt"
+            delta_t_model = "default"
             time_policy = "utc-to-tt"
         else:
             # Before the leap-second scale, preserve the civil-time approximation to UT1.
-            epoch = time_from_ut1(instant)
+            midnight = instant.replace(hour=0, minute=0, second=0, microsecond=0)
+            jd = julian_day(instant.year, instant.month, instant.day) - 1
+            fraction = 0.5 + (instant - midnight).total_seconds() / DAY_S
+            scale = "ut1"
             time_policy = "civil-time-as-ut1"
+    epoch = time_from_julian_date(jd, fraction, scale=scale, delta_t_model=delta_t_model)
 
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
@@ -322,8 +330,8 @@ def calculate_chart(
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
     requested_asteroids = _requested_asteroids(payload)
-    # Use the standard clock for routing, then let the selected kernel choose its
-    # calculation model. Compare TT in two parts to preserve the handoff instant.
+    # Route and calculate with the same clock. Compare TT in two parts to
+    # preserve the handoff instant for both TT and UT1 inputs.
     if (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0:
         if historical_engine is None:
             raise _invalid(
@@ -353,27 +361,15 @@ def calculate_chart(
     }
 
     try:
-        if historical is not None:
-            chart = engine.calculate_julian_date(
-                historical["julianDate"],
-                latitude,
-                longitude,
-                scale=historical["scale"],
-                fraction=historical["fraction"],
-                **options,
-            )
-        elif time_policy == "utc-to-tt":
-            chart = engine.calculate_julian_date(
-                float(epoch.whole),
-                latitude,
-                longitude,
-                scale="tt",
-                fraction=float(epoch.tt_fraction),
-                **options,
-            )
-        else:
-            assert instant is not None
-            chart = engine.calculate(instant, latitude, longitude, **options)
+        chart = engine.calculate_julian_date(
+            jd,
+            latitude,
+            longitude,
+            scale=scale,
+            fraction=fraction,
+            delta_t_model=delta_t_model,
+            **options,
+        )
     except (
         KochUnavailable,
         PlacidusUnavailable,
