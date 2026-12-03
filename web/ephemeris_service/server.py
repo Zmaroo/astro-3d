@@ -42,6 +42,7 @@ ENGINE_VERSION = "0.24.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
+DE441_EXTENDED_PROFILE = "de441-2000-bce"
 HISTORICAL_DELTA_T_MODEL: DeltaTModel = "de441-adjusted"
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
@@ -294,11 +295,23 @@ def calculate_chart(
                 "invalid_historical_time", "Choose either a historical date or a resolved birth time."
             )
         historical = _historical_epoch(payload["historical"])
+        raw_model = payload.get("deltaTModel", HISTORICAL_DELTA_T_MODEL)
+        if raw_model not in (HISTORICAL_DELTA_T_MODEL, "ancient-compatibility"):
+            raise _invalid(
+                "invalid_delta_t_model",
+                "Choose the DE441-adjusted or ancient compatibility ΔT model.",
+            )
+        delta_t_model = cast(DeltaTModel, raw_model)
         jd, fraction = historical["julianDate"], historical["fraction"]
         scale = historical["scale"]
         time_policy = f"historical-{scale}"
         birth = {"historical": historical}
     else:
+        if "deltaTModel" in payload:
+            raise _invalid(
+                "invalid_delta_t_model",
+                "Choose a historical date to select a ΔT model.",
+            )
         instant = _resolved_instant(payload.get("instant"))
         birth = {"instant": _utc_string(instant)}
         if instant >= MODERN_UTC_START:
@@ -632,6 +645,16 @@ def _asteroid_kernel_paths(directory: str | None) -> dict[str, Path]:
     }
 
 
+def _historical_kernel_configuration() -> tuple[str, str, str] | None:
+    for setting, profile in (
+        ("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL", DE441_EXTENDED_PROFILE),
+        ("CHART_EPHEMERIS_HISTORICAL_KERNEL", DE441_PROFILE),
+    ):
+        if path := os.environ.get(setting):
+            return setting, path, profile
+    return None
+
+
 def main() -> None:
     if chart_ephemeris.__version__ != ENGINE_VERSION:
         raise SystemExit(
@@ -662,14 +685,15 @@ def main() -> None:
                     f"The {name} kernel does not match the pinned JPL Horizons SHA-256."
                 )
         historical_engine = None
-        if historical_kernel := os.environ.get("CHART_EPHEMERIS_HISTORICAL_KERNEL"):
+        if configuration := _historical_kernel_configuration():
+            setting, path, profile = configuration
             try:
                 historical_engine = resources.enter_context(
-                    Ephemeris(historical_kernel, kernel_profile=DE441_PROFILE)
+                    Ephemeris(path, kernel_profile=profile)
                 )
-            except (RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 raise SystemExit(
-                    "Set CHART_EPHEMERIS_HISTORICAL_KERNEL to the pinned historical DE441 BSP file."
+                    f"Set {setting} to the pinned {profile} DE441 BSP file."
                 ) from exc
         with NatalServer((host, port), engine, historical_engine) as server:
             print(

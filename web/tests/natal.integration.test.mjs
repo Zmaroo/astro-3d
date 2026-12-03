@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const origin = process.env.ASTRO_3D_TEST_URL ?? "http://127.0.0.1:3000";
-const requireHistorical = process.env.ASTRO_3D_TEST_REQUIRE_HISTORICAL === "1";
+const requireExtended = process.env.ASTRO_3D_TEST_REQUIRE_EXTENDED_HISTORICAL === "1";
+const requireHistorical = requireExtended || process.env.ASTRO_3D_TEST_REQUIRE_HISTORICAL === "1";
+const historicalKernels = {
+    "de441-historical": "54a7dfad900c7d198c6a0fb4d6a93e91f14fec5f55b47e8da1fc042a8c0113be",
+    "de441-2000-bce": "702e7499c381cef04b092b31e97177636f02daf04b474c5aa78356288a085911",
+};
 const denver = { latitude: 39.74, longitude: -104.99 };
 const instant = "2000-01-15T19:00:00Z";
 
@@ -230,8 +235,8 @@ test("Historical calendars route BCE and pre-1550 charts through the pinned DE44
     assert.equal(chart.status, 200);
     const { response } = chart;
     assert.equal(response.kernel.name, "DE441");
-    assert.equal(response.kernel.profile, "de441-historical");
-    assert.equal(response.kernel.sha256, "54a7dfad900c7d198c6a0fb4d6a93e91f14fec5f55b47e8da1fc042a8c0113be");
+    assert.ok(Object.hasOwn(historicalKernels, response.kernel.profile));
+    assert.equal(response.kernel.sha256, historicalKernels[response.kernel.profile]);
     assert.equal(response.deltaTModel, "de441-adjusted");
     assert.equal(response.timePolicy, "historical-tt");
     assert.ok(Math.abs(response.historical.julianDate + response.historical.fraction - 1507900) < 1e-9);
@@ -264,7 +269,7 @@ test("Historical calendars route BCE and pre-1550 charts through the pinned DE44
 
     const early = await natalRequest("chart", {
         ...input,
-        historical: { dateTime: "-0800-01-01T12:00", calendar: "gregorian", scale: "tt" },
+        historical: { dateTime: "-2000-12-31T12:00", calendar: "gregorian", scale: "tt" },
     });
     assert.equal(early.status, 422);
     assert.equal(early.response.code, "date_out_of_range");
@@ -303,22 +308,75 @@ test("Historical charts opt into the Vondrák frame and preserve the recorded in
     assert.notDeepEqual(vondrak.response.houseCusps, standard.response.houseCusps);
 });
 
+test("Charts at 2000 BCE preserve independent frame and Earth rotation choices", async () => {
+    const historical = { dateTime: "-1999-01-01T12:00", calendar: "gregorian", scale: "tt" };
+    const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical };
+    for (const payload of [
+        { ...input, deltaTModel: "default" },
+        { ...denver, instant, houseSystem: "placidus", deltaTModel: "ancient-compatibility" },
+    ]) {
+        const invalid = await natalRequest("chart", payload);
+        assert.equal(invalid.status, 422);
+        assert.equal(invalid.response.code, "invalid_delta_t_model");
+    }
+
+    const baseline = await natalRequest("chart", input);
+    if (!requireExtended && ["date_out_of_range", "historical_kernel_unavailable"].includes(baseline.response.code)) {
+        assert.equal(baseline.status, 422);
+        return;
+    }
+    assert.equal(baseline.status, 200);
+    assert.equal(baseline.response.deltaTModel, "de441-adjusted");
+    for (const eclipticFrame of ["standard", "vondrak"]) {
+        const [adjusted, compatible] = await Promise.all([
+            natalRequest("chart", { ...input, eclipticFrame, deltaTModel: "de441-adjusted" }),
+            natalRequest("chart", { ...input, eclipticFrame, deltaTModel: "ancient-compatibility" }),
+        ]);
+        for (const [model, chart] of [["de441-adjusted", adjusted], ["ancient-compatibility", compatible]]) {
+            assert.equal(chart.status, 200);
+            assert.equal(chart.response.deltaTModel, model);
+            assert.equal(chart.response.eclipticFrame, eclipticFrame);
+            assert.equal(chart.response.kernel.profile, "de441-2000-bce");
+            assert.equal(chart.response.kernel.sha256, historicalKernels["de441-2000-bce"]);
+        }
+        assert.deepEqual(adjusted.response.historical, compatible.response.historical);
+        assert.deepEqual(adjusted.response.longitudes, compatible.response.longitudes);
+        assert.ok(adjusted.response.deltaTSeconds - compatible.response.deltaTSeconds > 1290);
+        assert.ok(compatible.response.ascendant - adjusted.response.ascendant > 6);
+        if (eclipticFrame === "standard") {
+            assert.deepEqual(baseline, adjusted);
+        } else {
+            assert.notEqual(baseline.response.longitudes.Moon, adjusted.response.longitudes.Moon);
+        }
+    }
+    const ut1 = await natalRequest("chart", {
+        ...input, historical: { ...historical, scale: "ut1" }, deltaTModel: "ancient-compatibility",
+    });
+    assert.equal(ut1.status, 200);
+    assert.equal(ut1.response.timePolicy, "historical-ut1");
+    assert.equal(ut1.response.deltaTModel, "ancient-compatibility");
+});
+
 test("The DE441 to DE440 handoff uses one clock and preserves subsecond precision", async () => {
     const input = { ...denver, houseSystem: "placidus" };
     for (const [scale, beforeDate, afterDate] of [
         ["tt", "1549-12-31T23:59:59.999999", "1550-01-01T00:00:00"],
         ["ut1", "1549-12-31T23:56:41.978508", "1549-12-31T23:56:41.978509"],
     ]) {
-        for (const frame of [undefined, "vondrak"]) {
+        for (const [frame, deltaTModel] of [
+            [undefined, undefined], ["vondrak", undefined],
+            ["standard", "ancient-compatibility"], ["vondrak", "ancient-compatibility"],
+        ]) {
             const chartAt = (dateTime) => natalRequest("chart", {
                 ...input,
                 eclipticFrame: frame,
+                deltaTModel,
                 historical: { dateTime, calendar: "gregorian", scale },
             });
             const [before, after] = await Promise.all([chartAt(beforeDate), chartAt(afterDate)]);
             assert.equal(after.status, 200);
             assert.equal(after.response.kernel.name, "DE440");
-            assert.equal(after.response.deltaTModel, "de441-adjusted");
+            assert.equal(after.response.deltaTModel, deltaTModel ?? "de441-adjusted");
             assert.equal(after.response.eclipticFrame, frame ?? "standard");
             if (!requireHistorical && before.response.code === "historical_kernel_unavailable") {
                 assert.equal(before.status, 422);
@@ -326,7 +384,7 @@ test("The DE441 to DE440 handoff uses one clock and preserves subsecond precisio
             }
             assert.equal(before.status, 200);
             assert.equal(before.response.kernel.name, "DE441");
-            assert.equal(before.response.deltaTModel, "de441-adjusted");
+            assert.equal(before.response.deltaTModel, after.response.deltaTModel);
             assert.equal(before.response.eclipticFrame, after.response.eclipticFrame);
             assert.ok(Math.abs(before.response.deltaTSeconds - after.response.deltaTSeconds) < 1e-7);
             assert.ok(Math.abs(before.response.longitudes.Moon - after.response.longitudes.Moon) < 0.001);
