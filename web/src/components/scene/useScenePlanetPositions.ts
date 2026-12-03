@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 
-import { fetchSunMoonWindow, sunMoonPositionsAt, sunMoonWindowStart, type SunMoonWindow } from "@/lib/sunMoonScene";
+import { fetchScenePlanetWindow, scenePlanetPositionsAt, scenePlanetWindowStart, type ScenePlanetWindow } from "@/lib/scenePlanetPositions";
 
-export function useSunMoonPositions(epoch: number) {
-    const [windows, setWindows] = useState<SunMoonWindow[]>([]);
-    const start = sunMoonWindowStart(epoch);
+export function useScenePlanetPositions(epoch: number) {
+    const [windows, setWindows] = useState<ScenePlanetWindow[]>([]);
+    const start = scenePlanetWindowStart(epoch);
     const current = windows.find((window) => window.start === start);
 
     useEffect(() => {
@@ -16,7 +16,7 @@ export function useSunMoonPositions(epoch: number) {
 
         async function loadWindow() {
             try {
-                const window = await fetchSunMoonWindow(requestedStart, controller.signal);
+                const window = await fetchScenePlanetWindow(requestedStart, controller.signal);
                 if (window && !controller.signal.aborted) {
                     setWindows((known) => [window, ...known.filter((entry) => entry.start !== requestedStart)].slice(0, 4));
                 }
@@ -33,5 +33,5 @@ export function useSunMoonPositions(epoch: number) {
         };
     }, [current, start]);
 
-    return sunMoonPositionsAt(windows, epoch);
+    return scenePlanetPositionsAt(windows, epoch);
 }

@@ -1,9 +1,12 @@
 export type SceneVector = [number, number, number];
-export type SunMoonPositions = { Sun: SceneVector; Moon: SceneVector };
+export const SCENE_BODIES = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"] as const;
+export type SceneBody = typeof SCENE_BODIES[number];
+export type ScenePlanetPositions = Record<SceneBody, SceneVector>;
+type ScenePlanetSamples = Record<SceneBody, SceneVector[]>;
 
-export interface SunMoonWindow {
+export interface ScenePlanetWindow {
     start: number;
-    positions: { Sun: SceneVector[]; Moon: SceneVector[] };
+    positions: ScenePlanetSamples;
 }
 
 const MINUTE_MS = 60_000;
@@ -14,7 +17,7 @@ const STEP_MINUTES = 30;
 const STEP_MS = STEP_MINUTES * MINUTE_MS;
 const SAMPLE_COUNT = (WINDOW_MS + 2 * OVERLAP_MS) / STEP_MS + 1;
 
-export function sunMoonWindowStart(epoch: number): number | null {
+export function scenePlanetWindowStart(epoch: number): number | null {
     if (!Number.isFinite(epoch)) return null;
     const start = Math.floor(epoch / WINDOW_MS) * WINDOW_MS - OVERLAP_MS;
     const firstYear = new Date(start).getUTCFullYear();
@@ -35,7 +38,11 @@ function isSampleList(value: unknown): value is SceneVector[] {
     return Array.isArray(value) && value.length === SAMPLE_COUNT && value.every(isSceneVector);
 }
 
-export async function fetchSunMoonWindow(start: number, signal: AbortSignal): Promise<SunMoonWindow | null> {
+function isSampleSet(value: unknown): value is ScenePlanetSamples {
+    return isRecord(value) && SCENE_BODIES.every((body) => isSampleList(value[body]));
+}
+
+export async function fetchScenePlanetWindow(start: number, signal: AbortSignal): Promise<ScenePlanetWindow | null> {
     const response = await fetch("/api/natal/scene-positions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -45,12 +52,11 @@ export async function fetchSunMoonWindow(start: number, signal: AbortSignal): Pr
     const result: unknown = await response.json();
     if (response.status === 422 && isRecord(result) && result.code === "date_out_of_range") return null;
     if (!response.ok || !isRecord(result) || typeof result.start !== "string" || Date.parse(result.start) !== start
-        || result.stepMinutes !== STEP_MINUTES || result.count !== SAMPLE_COUNT || !isRecord(result.positions)
-        || !isSampleList(result.positions.Sun) || !isSampleList(result.positions.Moon)) {
+        || result.stepMinutes !== STEP_MINUTES || result.count !== SAMPLE_COUNT || !isSampleSet(result.positions)) {
         throw new Error("Invalid scene position batch.");
     }
 
-    return { start, positions: { Sun: result.positions.Sun, Moon: result.positions.Moon } };
+    return { start, positions: result.positions };
 }
 
 function interpolate(before: SceneVector, after: SceneVector, fraction: number): SceneVector {
@@ -61,23 +67,26 @@ function interpolate(before: SceneVector, after: SceneVector, fraction: number):
     ];
 }
 
-export function sunMoonPositionsAt(windows: SunMoonWindow[], epoch: number): SunMoonPositions | null {
+function completePositions(positions: Partial<ScenePlanetPositions>): positions is ScenePlanetPositions {
+    return SCENE_BODIES.every((body) => positions[body] !== undefined);
+}
+
+export function scenePlanetPositionsAt(windows: ScenePlanetWindow[], epoch: number): ScenePlanetPositions | null {
     if (!Number.isFinite(epoch)) return null;
     for (const { start, positions } of windows) {
         const offset = (epoch - start) / STEP_MS;
         if (offset < 0 || offset > SAMPLE_COUNT - 1) continue;
         const index = Math.floor(offset);
+        const nextIndex = Math.ceil(offset);
         const fraction = offset - index;
-        const sun = positions.Sun[index];
-        const moon = positions.Moon[index];
-        if (!sun || !moon) continue;
-        if (fraction === 0) return { Sun: sun, Moon: moon };
-
-        const nextSun = positions.Sun[index + 1];
-        const nextMoon = positions.Moon[index + 1];
-        if (nextSun && nextMoon) {
-            return { Sun: interpolate(sun, nextSun, fraction), Moon: interpolate(moon, nextMoon, fraction) };
+        const result: Partial<ScenePlanetPositions> = {};
+        for (const body of SCENE_BODIES) {
+            const before = positions[body]?.[index];
+            const after = positions[body]?.[nextIndex];
+            if (!before || !after) break;
+            result[body] = fraction === 0 ? before : interpolate(before, after, fraction);
         }
+        if (completePositions(result)) return result;
     }
     return null;
 }

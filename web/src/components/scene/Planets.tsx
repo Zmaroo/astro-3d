@@ -5,15 +5,14 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import { SCENE_CONFIG } from "@/lib/config";
-import { PlanetName, getPlanetEci } from "@/lib/ephemeris";
 import { getVisualPosition } from "@/lib/scenePosition";
-import { eclipticToScenePosition, type SceneVector } from "@/lib/sunMoonScene";
+import type { SceneBody } from "@/lib/scenePlanetPositions";
 import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
 
-export function Planets({ simDate, sunPosition, sunLightRef }: {
+export function Planets({ simDate, positions, sunLightRef }: {
     simDate: Date;
-    sunPosition: SceneVector | undefined;
+    positions: Readonly<Record<SceneBody, THREE.Vector3>>;
     sunLightRef: React.RefObject<THREE.DirectionalLight | null>;
 }) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);
@@ -50,10 +49,7 @@ export function Planets({ simDate, sunPosition, sunLightRef }: {
         if (!groupRef.current) return;
 
         // Update Sun Position
-        const sunEci = sunPosition
-            ? new THREE.Vector3(...eclipticToScenePosition(sunPosition))
-            : getPlanetEci(simDate, "Sun");
-        const sunPos = getVisualPosition(sunEci);
+        const sunPos = getVisualPosition(positions.Sun);
 
         // Light follows Sun
         if (sunLightRef.current) {
@@ -67,8 +63,7 @@ export function Planets({ simDate, sunPosition, sunLightRef }: {
         planetMeshes.forEach((p) => {
             const group = groupRef.current.getObjectByName(p.name);
             if (group) {
-                const eci = getPlanetEci(simDate, p.name as PlanetName);
-                group.position.copy(getVisualPosition(eci));
+                group.position.copy(getVisualPosition(positions[p.name]));
             }
         });
     }, -1);

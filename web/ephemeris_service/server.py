@@ -67,7 +67,9 @@ HOUSE_SYSTEMS = (
     "campanus",
 )
 ZODIAC_MODES = ("tropical", "lahiri", "fagan-bradley")
-SCENE_BODIES = ("Moon", "Sun")
+SCENE_BODIES = (
+    "Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune",
+)
 UTC_TIMESCALE = load.timescale(builtin=True)
 MODERN_UTC_START = datetime(1972, 1, 1, tzinfo=UTC)
 LOCAL_TIME = re.compile(
