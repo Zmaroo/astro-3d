@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import ceil
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
@@ -579,6 +580,68 @@ def calculate_scene_positions(
     }
 
 
+ORBIT_TRAIL_PERIOD_DAYS = {
+    "Mercury": 88,
+    "Venus": 225,
+    "Mars": 687,
+    "Jupiter": 4333,
+    "Saturn": 10759,
+    "Uranus": 30687,
+    "Neptune": 60190,
+}
+
+
+def calculate_orbit_trails(
+    payload: dict[str, object], engine: Ephemeris
+) -> dict[str, object]:
+    raw_anchor = payload.get("anchor")
+    error_code = "invalid_orbit_anchor"
+    if not isinstance(raw_anchor, str) or not UTC_TIME.fullmatch(raw_anchor):
+        raise _invalid(error_code, "An orbit trail requires a monthly UTC anchor.")
+    try:
+        anchor = datetime.fromisoformat(raw_anchor)
+    except ValueError as exc:
+        raise _invalid(error_code, "An orbit trail requires a valid UTC date.") from exc
+    if anchor != datetime(anchor.year, anchor.month, 1, tzinfo=UTC):
+        raise _invalid(error_code, "Use the first day of the month at 00:00 UTC.")
+
+    anchor_tt = _scene_tt_parts(anchor)
+    # Project the whole trail onto one plane. Each state is Earth-relative
+    # at its own epoch, while the orientation is fixed at the monthly anchor.
+    rotation = ecliptic_frame.rotation_at(UTC_TIMESCALE.tt_jd(*anchor_tt))
+    trails: dict[str, object] = {}
+    for name, period in ORBIT_TRAIL_PERIOD_DAYS.items():
+        steps = min(360, max(120, round(period / 20)))
+        # Keep the long geocentric paths dense enough to show retrograde arcs.
+        steps = max(steps, ceil(period / 30))
+        steps += steps % 2  # Place an exact sample at the anchor.
+        middle = steps // 2
+        try:
+            dates = [
+                _scene_tt_parts(anchor + timedelta(days=(index - middle) * period / steps))
+                for index in range(steps + 1)
+            ]
+        except OverflowError:
+            trails[name] = None
+            continue
+
+        try:
+            state = engine.geometric_states_tt(dates, bodies=(name,))[name]
+        except RuntimeError as exc:
+            if not isinstance(exc, KernelCoverageError) and not isinstance(
+                exc.__cause__, EphemerisRangeError
+            ):
+                raise
+            trails[name] = None
+            continue
+
+        trails[name] = {
+            "anchorIndex": middle,
+            "positions": mxv(rotation, array([sample.icrs_xyz_au for sample in state]).T).T.tolist(),
+        }
+    return {"anchor": _utc_string(anchor), "trails": trails}
+
+
 class NatalServer(ThreadingHTTPServer):
     daemon_threads = False
 
@@ -675,6 +738,10 @@ class NatalHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with self.server.chart_lock:
                     result = calculate_scene_positions(payload, self.server.engine)
+            elif self.path == "/orbit-trails":
+                payload = self._read_json()
+                with self.server.chart_lock:
+                    result = calculate_orbit_trails(payload, self.server.engine)
             else:
                 raise RequestError(
                     HTTPStatus.NOT_FOUND,

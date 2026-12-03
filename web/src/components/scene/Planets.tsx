@@ -5,10 +5,12 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import { SCENE_CONFIG } from "@/lib/config";
+import { orbitMonthAnchor } from "@/lib/orbitTrails";
 import { getVisualPosition } from "@/lib/scenePosition";
 import type { SceneBody } from "@/lib/scenePlanetPositions";
 import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
+import { useOrbitTrails } from "./useOrbitTrails";
 
 export function Planets({ simDate, positions, sunLightRef }: {
     simDate: Date;
@@ -16,6 +18,8 @@ export function Planets({ simDate, positions, sunLightRef }: {
     sunLightRef: React.RefObject<THREE.DirectionalLight | null>;
 }) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);
+    const orbitAnchor = orbitMonthAnchor(simDate);
+    const orbitTrails = useOrbitTrails(orbitAnchor);
 
     // Load Textures
     const textures = useTexture([
@@ -121,13 +125,9 @@ export function Planets({ simDate, positions, sunLightRef }: {
                 </group>
             ))}
 
-            <PlanetOrbit name="Mercury" simDate={simDate} />
-            <PlanetOrbit name="Venus" simDate={simDate} />
-            <PlanetOrbit name="Mars" simDate={simDate} />
-            <PlanetOrbit name="Jupiter" simDate={simDate} />
-            <PlanetOrbit name="Saturn" simDate={simDate} />
-            <PlanetOrbit name="Uranus" simDate={simDate} />
-            <PlanetOrbit name="Neptune" simDate={simDate} />
+            {planetMeshes.map(({ name }) => (
+                <PlanetOrbit key={name} name={name} anchor={orbitAnchor} trail={orbitTrails?.[name]} />
+            ))}
         </group>
     );
 }

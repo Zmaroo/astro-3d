@@ -7,7 +7,7 @@ function fail(status: number, code: string, message: string) {
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
     const { action } = await context.params;
     if (action !== "resolve-time" && action !== "chart" && action !== "asteroid-positions"
-        && action !== "scene-positions") {
+        && action !== "scene-positions" && action !== "orbit-trails") {
         return fail(404, "unknown_action", "Unknown natal chart operation.");
     }
 

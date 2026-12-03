@@ -17,6 +17,8 @@ from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
 from chart_ephemeris.timescale import time_from_ut1
+from skyfield.api import load_file
+from skyfield.framelib import ecliptic_frame
 
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
@@ -479,6 +481,84 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("scene-positions", {**payload, **invalid})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)
+
+
+class OrbitTrailServiceTest(RunningChartServiceTest):
+    def test_trail_midpoints_match_geometric_positions(self):
+        anchor = "2026-12-01T00:00:00Z"
+        instant = datetime.fromisoformat(anchor)
+        status, batch = self._post("orbit-trails", {"anchor": anchor})
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(batch["anchor"], anchor)
+        trails = batch["trails"]
+        self.assertEqual(
+            set(trails), {"Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"}
+        )
+        epoch = UTC_TIMESCALE.from_datetime(instant)
+        chart = self.engine.calculate_julian_date(
+            float(epoch.whole),
+            0,
+            0,
+            scale="tt",
+            fraction=float(epoch.tt_fraction),
+            position_mode="geometric",
+            include_positions=True,
+        )
+        for name, trail in trails.items():
+            with self.subTest(planet=name):
+                positions = trail["positions"]
+                middle = trail["anchorIndex"]
+                self.assertEqual(len(positions), middle * 2 + 1)
+                self.assertTrue(
+                    all(len(vector) == 3 and all(map(isfinite, vector)) for vector in positions)
+                )
+                body = chart.planet_positions[name]
+                lon = radians(body.ecliptic_longitude_degrees)
+                lat = radians(body.ecliptic_latitude_degrees)
+                radius = body.distance_au
+                expected = (
+                    radius * cos(lat) * cos(lon),
+                    radius * cos(lat) * sin(lon),
+                    radius * sin(lat),
+                )
+                for actual, reference in zip(positions[middle], expected, strict=True):
+                    self.assertAlmostEqual(actual, reference, places=12)
+
+        neptune = trails["Neptune"]["positions"]
+        self.assertEqual(len(neptune), 2009)
+        # A far endpoint still uses the ecliptic of the anchor, even though
+        # its position comes from the planetary state over 82 years later.
+        end = UTC_TIMESCALE.from_datetime(instant + timedelta(days=60190 / 2))
+        kernel = load_file(os.environ["CHART_EPHEMERIS_KERNEL"])
+        self.addCleanup(kernel.close)
+        relative = kernel["neptune barycenter"].at(end) - kernel["earth"].at(end)
+        expected_end = ecliptic_frame.rotation_at(epoch) @ relative.xyz.au
+        for actual, reference in zip(neptune[-1], expected_end, strict=True):
+            self.assertAlmostEqual(actual, reference, places=12)
+        longitudes = [degrees(atan2(y, x)) for x, y, _ in neptune]
+        increments = [(b - a + 180) % 360 - 180 for a, b in zip(longitudes, longitudes[1:])]
+        self.assertTrue(any(delta > 0 for delta in increments))
+        self.assertTrue(any(delta < 0 for delta in increments))
+
+    def test_trail_coverage_is_checked_per_planet(self):
+        status, batch = self._post("orbit-trails", {"anchor": "1555-01-01T00:00:00Z"})
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(len(batch["trails"]["Mercury"]["positions"]), 121)
+        self.assertIsNone(batch["trails"]["Neptune"])
+
+        status, batch = self._post("orbit-trails", {"anchor": "0100-01-01T00:00:00Z"})
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(len(batch["trails"]), 7)
+        self.assertTrue(all(trail is None for trail in batch["trails"].values()))
+
+    def test_trail_requires_a_monthly_utc_anchor(self):
+        for anchor in (
+            None, "2026-12-01T00:00:00", "2026-12-01T00:00:01Z", "2026-12-02T00:00:00Z"
+        ):
+            with self.subTest(anchor=anchor):
+                status, error = self._post("orbit-trails", {"anchor": anchor})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_orbit_anchor")
 
 
 @skipUnless(

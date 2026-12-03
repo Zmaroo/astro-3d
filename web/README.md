@@ -64,7 +64,7 @@ The natal endpoint accepts an explicit `historical` object with `dateTime`, `cal
 
 The scene uses DE440 for the Sun, Moon, and seven planets from Mercury through Neptune when the local service covers the simulation time. `POST /api/natal/scene-positions` accepts a UTC `start`, an integer `stepMinutes` from 1 to 1440, and a `count` from 2 to 256. Each returned position is a simultaneous Earth-centered vector in the standard true ecliptic and equinox of date, in AU. The renderer maps `[x, y, z]` to `[x, z, −y]`. The Sun mesh and directional light share one vector.
 
-The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. The orbit trails and live position panel continue to use their existing browser calculations. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
+The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
 
 ## Asteroids
 
@@ -86,6 +86,12 @@ The animation samples `POST /api/natal/asteroid-positions` with a UTC `start`, w
 Use the **Asteroids** control in the animated scene to enable the four moving bodies. Choose a name to inspect its portrait. The [asteroid source ledger](ASTEROID_ASSETS.md) records the model credits, rendering steps, and kernel inputs.
 
 With both services running, `npm test` exercises the natal routes, scene batches and interpolation, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
+
+## Orbit trails
+
+`POST /api/natal/orbit-trails` takes an `anchor` at midnight UTC on the first day of the simulation month. It returns one DE440 trail per planet from Mercury through Neptune. Each trail spans one orbital period around the anchor and contains simultaneous Earth-centered positions in AU, expressed in the standard true ecliptic at the anchor. The midpoint is sampled exactly and supplies the trail label position. The engine samples the outer trails at intervals of 30 days or less to show their geocentric retrograde motion.
+
+The browser keeps four monthly batches and uses one only when its anchor matches the selected month. It draws the browser-calculated trail for each planet while its engine trail is pending, the service is unavailable, or part of that planet's trail falls outside kernel coverage.
 
 ## Learn More
 
