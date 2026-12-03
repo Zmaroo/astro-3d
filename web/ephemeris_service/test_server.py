@@ -422,7 +422,10 @@ class ChartServiceTest(RunningChartServiceTest):
                 self.assertEqual(status, HTTPStatus.OK)
                 positions = batch.pop("positions")
                 self.assertEqual(batch, payload)
-                self.assertEqual(set(positions), {"Moon", "Sun"})
+                self.assertEqual(
+                    set(positions),
+                    {"Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"},
+                )
                 for samples in positions.values():
                     self.assertEqual(len(samples), 3)
 
@@ -459,7 +462,8 @@ class ChartServiceTest(RunningChartServiceTest):
         payload = {"start": "2026-12-03T12:00:00Z", "stepMinutes": 30, "count": 241}
         status, batch = self._post("scene-positions", payload)
         self.assertEqual(status, HTTPStatus.OK)
-        self.assertEqual(len(batch["positions"]["Moon"]), 241)
+        for samples in batch["positions"].values():
+            self.assertEqual(len(samples), payload["count"])
 
         for invalid, code in (
             ({"start": "2026-12-03T12:00:00"}, "invalid_scene_batch"),

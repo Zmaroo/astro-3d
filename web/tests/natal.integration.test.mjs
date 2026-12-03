@@ -161,13 +161,15 @@ test("Asteroid batches and optional natal points agree on configured bodies", as
     assert.equal(Object.keys(earlier.response.longitudes).length, 10);
 });
 
-test("Scene endpoint returns geometric Sun and Moon samples", async () => {
+test("Scene endpoint returns geometric samples for all nine animated bodies", async () => {
     const input = { start: instant, stepMinutes: 30, count: 241 };
     const batch = await natalRequest("scene-positions", input);
     assert.equal(batch.status, 200);
     const { positions, ...window } = batch.response;
     assert.deepEqual(window, input);
-    assert.deepEqual(Object.keys(positions).sort(), ["Moon", "Sun"]);
+    assert.deepEqual(Object.keys(positions).sort(), [
+        "Jupiter", "Mars", "Mercury", "Moon", "Neptune", "Saturn", "Sun", "Uranus", "Venus",
+    ]);
     for (const samples of Object.values(positions)) {
         assert.equal(samples.length, input.count);
         for (const sample of samples) {

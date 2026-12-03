@@ -60,11 +60,11 @@ Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 
 
 The natal endpoint accepts an explicit `historical` object with `dateTime`, `calendar` (`"gregorian"` or `"julian"`), and `scale` (`"ut1"` or `"tt"`) in place of `instant`. With historical input, it accepts `deltaTModel` as `"de441-adjusted"` or `"ancient-compatibility"`. The response includes the applied model and ΔT, kernel fingerprint, and two-part Julian date. Set `ASTRO_3D_TEST_REQUIRE_HISTORICAL=1` to require a configured DE441 profile during `npm test`, or `ASTRO_3D_TEST_REQUIRE_EXTENDED_HISTORICAL=1` to require the 2000 BCE profile.
 
-## Animated Sun and Moon
+## Animated planetary positions
 
-The scene uses DE440 for the animated Sun, Moon, and sunlight when the local service covers the simulation time. `POST /api/natal/scene-positions` accepts a UTC `start`, an integer `stepMinutes` from 1 to 1440, and a `count` from 2 to 256. Each returned position is a simultaneous Earth-centered vector in the standard true ecliptic and equinox of date, in AU. The renderer maps `[x, y, z]` to `[x, z, −y]`. The Sun mesh and directional light share one vector.
+The scene uses DE440 for the Sun, Moon, and seven planets from Mercury through Neptune when the local service covers the simulation time. `POST /api/natal/scene-positions` accepts a UTC `start`, an integer `stepMinutes` from 1 to 1440, and a `count` from 2 to 256. Each returned position is a simultaneous Earth-centered vector in the standard true ecliptic and equinox of date, in AU. The renderer maps `[x, y, z]` to `[x, z, −y]`. The Sun mesh and directional light share one vector.
 
-The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. Both bodies use the browser calculation during startup, outside kernel coverage, or when the service cannot supply the current time. The orbit trails and live position panel continue to use their existing browser calculations. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
+The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. The orbit trails and live position panel continue to use their existing browser calculations. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
 
 ## Asteroids
 
