@@ -8,15 +8,17 @@ from http import HTTPStatus
 from math import atan2, degrees, isfinite
 from pathlib import Path
 from threading import Thread
+from typing import ClassVar
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
-
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
+    DE440_SHA256,
+    DE441_PROFILE,
     UTC_TIMESCALE,
     NatalServer,
     RequestError,
@@ -99,7 +101,8 @@ class ResolveTimeTest(TestCase):
     "Provide the pinned DE440 kernel to test HTTP charts.",
 )
 class RunningChartServiceTest(TestCase):
-    asteroid_paths: dict[str, Path] = {}
+    asteroid_paths: ClassVar[dict[str, Path]] = {}
+    historical_kernel: str | None = None
 
     @classmethod
     def setUpClass(cls):
@@ -108,7 +111,14 @@ class RunningChartServiceTest(TestCase):
                 os.environ["CHART_EPHEMERIS_KERNEL"], asteroid_kernels=cls.asteroid_paths
             )
         )
-        cls.server = cls.enterClassContext(NatalServer(("127.0.0.1", 0), cls.engine))
+        cls.historical_engine = (
+            cls.enterClassContext(Ephemeris(cls.historical_kernel, kernel_profile=DE441_PROFILE))
+            if cls.historical_kernel is not None
+            else None
+        )
+        cls.server = cls.enterClassContext(
+            NatalServer(("127.0.0.1", 0), cls.engine, cls.historical_engine)
+        )
         thread = Thread(target=cls.server.serve_forever)
         thread.start()
         cls.addClassCleanup(thread.join)
@@ -149,7 +159,9 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.16.0")
+        self.assertEqual(chart["engineVersion"], "0.20.0")
+        self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
+        self.assertEqual(chart["deltaTModel"], "default")
         self.assertEqual(len(chart["longitudes"]), 10)
         self.assertEqual(len(chart["houseCusps"]), 12)
         self.assertNotIn("lunarNodes", chart)
@@ -298,7 +310,7 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"instant": "2000-01-01T00:00"}, "invalid_instant"),
             ({"latitude": True}, "invalid_latitude"),
             ({"longitude": 181}, "invalid_longitude"),
-            ({"instant": "1530-01-01T00:00:00Z"}, "date_out_of_range"),
+            ({"instant": "1530-01-01T00:00:00Z"}, "historical_kernel_unavailable"),
             ({"zodiac": "sidereal"}, "invalid_zodiac"),
             ({"zodiac": None}, "invalid_zodiac"),
             ({"zodiac": ["lahiri"]}, "invalid_zodiac"),
@@ -314,6 +326,23 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("chart", {**payload, **delta})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)
+
+    def test_unconfigured_service_reports_missing_historical_kernel(self):
+        status, error = self._post(
+            "chart",
+            {
+                "historical": {
+                    "dateTime": "1500-06-15T12:00",
+                    "calendar": "julian",
+                    "scale": "ut1",
+                },
+                "latitude": 40,
+                "longitude": 0,
+                "houseSystem": "porphyry",
+            },
+        )
+        self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(error["code"], "historical_kernel_unavailable")
 
     def test_lacking_asteroid_kernels_does_not_remove_the_natal_chart(self):
         payload = {
@@ -348,6 +377,117 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("asteroid-positions", {**payload, **invalid})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], "invalid_asteroid_batch")
+
+
+@skipUnless(
+    os.environ.get("CHART_EPHEMERIS_KERNEL")
+    and os.environ.get("CHART_EPHEMERIS_HISTORICAL_KERNEL"),
+    "Provide pinned DE440 and historical DE441 kernels to test historical charts.",
+)
+class HistoricalChartServiceTest(RunningChartServiceTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.historical_kernel = os.environ["CHART_EPHEMERIS_HISTORICAL_KERNEL"]
+        super().setUpClass()
+
+    def test_julian_bce_chart_uses_the_adjusted_clock(self):
+        birth = {"dateTime": "-0584-05-28T12:00", "calendar": "julian", "scale": "tt"}
+        status, chart = self._post(
+            "chart",
+            {
+                "historical": birth,
+                "latitude": 38.5,
+                "longitude": 34.5,
+                "houseSystem": "whole-sign",
+                "zodiac": "fagan-bradley",
+                "lunarNodes": "true",
+                "asteroids": ["Chiron"],
+            },
+        )
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(
+            chart["historical"], {**birth, "julianDate": 1507900, "fraction": 0.0}
+        )
+        self.assertEqual(
+            chart["kernel"],
+            {
+                "name": "DE441",
+                "sha256": self.historical_engine.kernel_sha256,
+                "profile": DE441_PROFILE,
+            },
+        )
+        self.assertEqual(chart["timePolicy"], "historical-tt")
+        self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+        self.assertNotIn("instant", chart)
+        reference = self.historical_engine.calculate_julian_date(
+            1507900, 38.5, 34.5, scale="tt", house_system="whole-sign",
+            zodiac="sidereal", ayanamsa="fagan-bradley", lunar_nodes="true",
+        )
+        self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+        self.assertEqual(chart["houseCusps"], reference.house_cusps)
+        self.assertEqual(chart["ascendant"], reference.ascendant)
+        self.assertEqual(chart["midheaven"], reference.midheaven)
+        self.assertEqual(chart["deltaTSeconds"], reference.delta_t_seconds)
+        self.assertEqual(
+            chart["lunarNodes"], {"model": "true", **reference.lunar_node_longitudes["true"]}
+        )
+        self.assertEqual(chart["asteroids"], {})
+        self.assertEqual(chart["unavailableAsteroids"], ["Chiron"])
+
+    def test_pre_1550_legacy_instant_uses_the_same_historical_kernel(self):
+        status, chart = self._post(
+            "chart",
+            {
+                "instant": "1500-06-15T12:00:00Z",
+                "latitude": 40,
+                "longitude": 0,
+                "houseSystem": "porphyry",
+            },
+        )
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["instant"], "1500-06-15T12:00:00Z")
+        self.assertEqual(chart["kernel"]["name"], "DE441")
+        self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
+        self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+
+    def test_tt_handoff_preserves_subsecond_precision(self):
+        for date_time, name in (
+            ("1549-12-31T23:59:59.999999", "DE441"),
+            ("1550-01-01T00:00", "DE440"),
+        ):
+            with self.subTest(date_time=date_time):
+                status, chart = self._post(
+                    "chart",
+                    {
+                        "historical": {
+                            "dateTime": date_time,
+                            "calendar": "gregorian",
+                            "scale": "tt",
+                        },
+                        "latitude": 40,
+                        "longitude": 0,
+                        "houseSystem": "porphyry",
+                    },
+                )
+                self.assertEqual(status, HTTPStatus.OK, chart)
+                self.assertEqual(chart["kernel"]["name"], name)
+
+    def test_historical_input_validation_and_range(self):
+        payload = {"latitude": 40, "longitude": 0, "houseSystem": "porphyry"}
+        leap_day = {"dateTime": "1500-02-29T12:00", "calendar": "julian", "scale": "ut1"}
+        status, chart = self._post("chart", {**payload, "historical": leap_day})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["timePolicy"], "historical-ut1")
+        for extra, code in (
+            ({"historical": {**leap_day, "calendar": "gregorian"}}, "invalid_historical_time"),
+            ({"historical": leap_day, "instant": "1500-02-28T12:00:00Z"}, "invalid_historical_time"),
+            ({"historical": {**leap_day, "scale": "utc"}}, "invalid_historical_time"),
+            ({"historical": {**leap_day, "dateTime": "-1000-01-01T12:00"}}, "date_out_of_range"),
+        ):
+            with self.subTest(extra=extra):
+                status, error = self._post("chart", {**payload, **extra})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY, error)
+                self.assertEqual(error["code"], code)
 
 
 @skipUnless(
