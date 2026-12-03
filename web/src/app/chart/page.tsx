@@ -6,8 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
-    ECLIPTIC_FRAMES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime,
-    isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
@@ -35,6 +35,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [scale, setScale] = useState<HistoricalScale>(
         isHistoricalScale(requestedScale) ? requestedScale : "ut1",
     );
+    const requestedDeltaT = params.get("deltaT");
+    const [deltaTModel, setDeltaTModel] = useState(isHistoricalDeltaTModel(requestedDeltaT) ? requestedDeltaT : "de441-adjusted");
     const requestedFrame = params.get("frame");
     const [eclipticFrame, setEclipticFrame] = useState(isEclipticFrame(requestedFrame) ? requestedFrame : "standard");
     const [lat, setLat] = useState(params.get("lat") ?? "");
@@ -79,7 +81,10 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 zodiac,
             });
             if (nodes) query.set("nodes", nodes);
-            if (isHistorical && eclipticFrame !== "standard") query.set("frame", eclipticFrame);
+            if (isHistorical) {
+                if (eclipticFrame !== "standard") query.set("frame", eclipticFrame);
+                if (deltaTModel !== "de441-adjusted") query.set("deltaT", deltaTModel);
+            }
             router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
         }
 
@@ -180,8 +185,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                 className={inputClass}
                             />
                             <p id="historical-date-help" className="mt-2 text-sm text-neutral-400">
-                                Use YYYY-MM-DDTHH:mm. Year 0000 is 1 BCE and -0584 is 585 BCE.
-                                With DE441 configured, coverage begins in 702 BCE.
+                                Use YYYY-MM-DDTHH:mm. Year 0000 is 1 BCE and -1999 is 2000 BCE.
+                                The extended DE441 kernel is required for dates before 702 BCE.
                             </p>
                         </div>
                         <div className="grid gap-4">
@@ -214,6 +219,25 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                     <option value="ut1">UT1 (Earth rotation)</option>
                                     <option value="tt">TT (Terrestrial Time)</option>
                                 </select>
+                            </div>
+                            <div>
+                                <label htmlFor="historical-delta-t" className={labelClass}>Earth rotation (ΔT)</label>
+                                <select
+                                    id="historical-delta-t"
+                                    name="deltaT"
+                                    value={deltaTModel}
+                                    aria-describedby="historical-delta-t-help"
+                                    onChange={(event) => {
+                                        if (isHistoricalDeltaTModel(event.target.value)) setDeltaTModel(event.target.value);
+                                    }}
+                                    className={inputClass}
+                                >
+                                    {HISTORICAL_DELTA_T_MODELS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                                </select>
+                                <p id="historical-delta-t-help" className="mt-2 text-sm text-neutral-400">
+                                    ΔT estimates the link between Earth rotation and Terrestrial Time. Ancient compatibility uses the
+                                    Horizons-based estimate for the earliest dates. The choice can shift the Ascendant and houses.
+                                </p>
                             </div>
                             <div>
                                 <label htmlFor="historical-frame" className={labelClass}>Ecliptic frame</label>

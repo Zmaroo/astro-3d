@@ -58,6 +58,17 @@ export interface NatalApiError {
 export type HistoricalCalendar = "gregorian" | "julian";
 export type HistoricalScale = "ut1" | "tt";
 
+export const HISTORICAL_DELTA_T_MODELS = [
+    { id: "de441-adjusted", label: "DE441-adjusted" },
+    { id: "ancient-compatibility", label: "Ancient compatibility (Horizons)" },
+] as const;
+
+export type HistoricalDeltaTModel = typeof HISTORICAL_DELTA_T_MODELS[number]["id"];
+
+export function isHistoricalDeltaTModel(value: unknown): value is HistoricalDeltaTModel {
+    return HISTORICAL_DELTA_T_MODELS.some(({ id }) => id === value);
+}
+
 export const ECLIPTIC_FRAMES = [
     { id: "standard", label: "Standard" },
     { id: "vondrak", label: "Vondrák long-term" },
@@ -107,12 +118,21 @@ interface NatalChartFields {
     asteroids?: NatalSmallBodyPositions;
     unavailableAsteroids?: NatalSmallBodyName[];
     engineVersion: string;
-    kernel: { name: "DE440" | "DE441"; sha256: string; profile?: "de441-historical" };
+    kernel: { name: "DE440" | "DE441"; sha256: string; profile?: "de441-historical" | "de441-2000-bce" };
     deltaTSeconds: number;
-    deltaTModel: "default" | "de441-adjusted";
 }
 
 export type NatalChartResponse = NatalChartFields & (
-    | { instant: string; historical?: never; timePolicy: "utc-to-tt" | "civil-time-as-ut1" }
-    | { historical: HistoricalEpoch; instant?: never; timePolicy: "historical-tt" | "historical-ut1" }
+    | {
+        instant: string;
+        historical?: never;
+        deltaTModel: "default" | "de441-adjusted";
+        timePolicy: "utc-to-tt" | "civil-time-as-ut1";
+    }
+    | {
+        historical: HistoricalEpoch;
+        instant?: never;
+        deltaTModel: HistoricalDeltaTModel;
+        timePolicy: "historical-tt" | "historical-ut1";
+    }
 );

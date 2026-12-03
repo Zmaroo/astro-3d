@@ -16,14 +16,17 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
+
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
     DE440_SHA256,
+    DE441_EXTENDED_PROFILE,
     DE441_PROFILE,
     UTC_TIMESCALE,
     NatalServer,
     RequestError,
     _asteroid_kernel_paths,
+    _historical_kernel_configuration,
     resolve_time,
 )
 
@@ -97,6 +100,23 @@ class ResolveTimeTest(TestCase):
             self.assertEqual(caught.exception.body["code"], code)
 
 
+class HistoricalKernelConfigurationTest(TestCase):
+    def test_legacy_install_and_extended_precedence(self):
+        short = "CHART_EPHEMERIS_HISTORICAL_KERNEL"
+        extended = "CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(_historical_kernel_configuration())
+            os.environ[short] = "short.bsp"
+            self.assertEqual(
+                _historical_kernel_configuration(), (short, "short.bsp", DE441_PROFILE)
+            )
+            os.environ[extended] = "extended.bsp"
+            self.assertEqual(
+                _historical_kernel_configuration(),
+                (extended, "extended.bsp", DE441_EXTENDED_PROFILE),
+            )
+
+
 @skipUnless(
     os.environ.get("CHART_EPHEMERIS_KERNEL"),
     "Provide the pinned DE440 kernel to test HTTP charts.",
@@ -104,6 +124,7 @@ class ResolveTimeTest(TestCase):
 class RunningChartServiceTest(TestCase):
     asteroid_paths: ClassVar[dict[str, Path]] = {}
     historical_kernel: str | None = None
+    historical_profile = DE441_PROFILE
 
     @classmethod
     def setUpClass(cls):
@@ -113,7 +134,9 @@ class RunningChartServiceTest(TestCase):
             )
         )
         cls.historical_engine = (
-            cls.enterClassContext(Ephemeris(cls.historical_kernel, kernel_profile=DE441_PROFILE))
+            cls.enterClassContext(
+                Ephemeris(cls.historical_kernel, kernel_profile=cls.historical_profile)
+            )
             if cls.historical_kernel is not None
             else None
         )
@@ -324,6 +347,8 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"eclipticFrame": "unknown"}, "invalid_ecliptic_frame"),
             ({"eclipticFrame": None}, "invalid_ecliptic_frame"),
             ({"eclipticFrame": ["vondrak"]}, "invalid_ecliptic_frame"),
+            ({"deltaTModel": "de441-adjusted"}, "invalid_delta_t_model"),
+            ({"deltaTModel": "ancient-compatibility"}, "invalid_delta_t_model"),
             ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
             ({"lunarNodes": None}, "invalid_lunar_nodes"),
             ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),
@@ -390,14 +415,15 @@ class ChartServiceTest(RunningChartServiceTest):
 
 
 @skipUnless(
-    os.environ.get("CHART_EPHEMERIS_KERNEL")
-    and os.environ.get("CHART_EPHEMERIS_HISTORICAL_KERNEL"),
+    os.environ.get("CHART_EPHEMERIS_KERNEL") and _historical_kernel_configuration(),
     "Provide pinned DE440 and historical DE441 kernels to test historical charts.",
 )
 class HistoricalChartServiceTest(RunningChartServiceTest):
     @classmethod
     def setUpClass(cls):
-        cls.historical_kernel = os.environ["CHART_EPHEMERIS_HISTORICAL_KERNEL"]
+        configuration = _historical_kernel_configuration()
+        assert configuration is not None
+        _, cls.historical_kernel, cls.historical_profile = configuration
         super().setUpClass()
 
     def test_julian_bce_chart_uses_the_adjusted_clock(self):
@@ -423,7 +449,7 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
             {
                 "name": "DE441",
                 "sha256": self.historical_engine.kernel_sha256,
-                "profile": DE441_PROFILE,
+                "profile": self.historical_profile,
             },
         )
         self.assertEqual(chart["timePolicy"], "historical-tt")
@@ -507,16 +533,20 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
             # The adjusted clock places the TT cutoff between these UT1 microseconds.
             ("ut1", "1549-12-31T23:56:41.978508", "1549-12-31T23:56:41.978509"),
         )
-        for frame, (scale, before, after) in product(("standard", "vondrak"), boundaries):
-            with self.subTest(eclipticFrame=frame, scale=scale):
+        for frame, model, (scale, before, after) in product(
+            ("standard", "vondrak"), ("de441-adjusted", "ancient-compatibility"), boundaries
+        ):
+            with self.subTest(eclipticFrame=frame, deltaTModel=model, scale=scale):
                 options = {**payload, "eclipticFrame": frame}
                 charts = []
                 for date_time, name in ((before, "DE441"), (after, "DE440")):
                     birth = {"dateTime": date_time, "calendar": "gregorian", "scale": scale}
-                    status, chart = self._post("chart", {**options, "historical": birth})
+                    status, chart = self._post(
+                        "chart", {**options, "historical": birth, "deltaTModel": model}
+                    )
                     self.assertEqual(status, HTTPStatus.OK, chart)
                     self.assertEqual(chart["kernel"]["name"], name)
-                    self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+                    self.assertEqual(chart["deltaTModel"], model)
                     self.assertEqual(chart["eclipticFrame"], frame)
                     charts.append(chart)
                     if scale == "ut1":
@@ -525,8 +555,9 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
                         self.assertEqual(status, HTTPStatus.OK, civil)
                         self.assertEqual(civil["instant"], instant)
                         self.assertEqual(civil["timePolicy"], "civil-time-as-ut1")
+                        self.assertEqual(civil["deltaTModel"], "de441-adjusted")
                         for key in (
-                            "kernel", "deltaTModel", "deltaTSeconds", "houseCusps", "eclipticFrame"
+                            "kernel", "deltaTSeconds", "houseCusps", "eclipticFrame"
                         ):
                             self.assertEqual(civil[key], chart[key], key)
                 self.assertAlmostEqual(
@@ -547,12 +578,67 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
             ({"historical": {**leap_day, "calendar": "gregorian"}}, "invalid_historical_time"),
             ({"historical": leap_day, "instant": "1500-02-28T12:00:00Z"}, "invalid_historical_time"),
             ({"historical": {**leap_day, "scale": "utc"}}, "invalid_historical_time"),
-            ({"historical": {**leap_day, "dateTime": "-1000-01-01T12:00"}}, "date_out_of_range"),
+            ({"historical": {**leap_day, "dateTime": "-2001-01-01T12:00"}}, "date_out_of_range"),
+            ({"historical": leap_day, "deltaTModel": "default"}, "invalid_delta_t_model"),
+            ({"historical": leap_day, "deltaTModel": None}, "invalid_delta_t_model"),
+            ({"historical": leap_day, "deltaTModel": ["de441-adjusted"]}, "invalid_delta_t_model"),
         ):
             with self.subTest(extra=extra):
                 status, error = self._post("chart", {**payload, **extra})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY, error)
                 self.assertEqual(error["code"], code)
+
+    def test_extended_profile_start_boundary_and_legacy_fallback(self):
+        payload = {"latitude": 19.826, "longitude": -155.47, "houseSystem": "placidus"}
+        # These TT microseconds bracket the profile's exact JD 990940.5 TDB start.
+        for date_time, in_range in (
+            ("-2000-12-31T23:59:59.998329", False),
+            ("-2000-12-31T23:59:59.998330", True),
+            ("-1999-01-01T00:00", True),
+        ):
+            with self.subTest(date_time=date_time):
+                birth = {"dateTime": date_time, "calendar": "gregorian", "scale": "tt"}
+                status, chart = self._post("chart", {**payload, "historical": birth})
+                if in_range and self.historical_profile == DE441_EXTENDED_PROFILE:
+                    self.assertEqual(status, HTTPStatus.OK, chart)
+                    self.assertEqual(chart["kernel"]["profile"], DE441_EXTENDED_PROFILE)
+                else:
+                    self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY, chart)
+                    self.assertEqual(chart["code"], "date_out_of_range")
+
+    @skipUnless(
+        os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
+        "Provide the extended DE441 kernel to compare chart options at 2000 BCE.",
+    )
+    def test_2000_bce_clock_and_frame_are_independent_at_matched_tt(self):
+        payload = {"latitude": 19.826, "longitude": -155.47, "houseSystem": "placidus"}
+        models = ("de441-adjusted", "ancient-compatibility")
+        for scale in ("tt", "ut1"):
+            birth = {"dateTime": "-1999-01-01T12:00", "calendar": "gregorian", "scale": scale}
+            chart_input = {**payload, "historical": birth}
+            charts = {}
+            for frame, model in product(("standard", "vondrak"), models):
+                status, chart = self._post(
+                    "chart", {**chart_input, "eclipticFrame": frame, "deltaTModel": model}
+                )
+                self.assertEqual(status, HTTPStatus.OK, chart)
+                self.assertEqual(chart["eclipticFrame"], frame)
+                self.assertEqual(chart["deltaTModel"], model)
+                self.assertEqual(chart["kernel"]["profile"], DE441_EXTENDED_PROFILE)
+                charts[frame, model] = chart
+            standard = charts["standard", models[0]]
+            self.assertEqual(self._post("chart", chart_input), (HTTPStatus.OK, standard))
+            self.assertNotEqual(
+                standard["longitudes"]["Moon"], charts["vondrak", models[0]]["longitudes"]["Moon"]
+            )
+            for frame in ("standard", "vondrak"):
+                adjusted, compatible = (charts[frame, model] for model in models)
+                self.assertGreater(adjusted["deltaTSeconds"] - compatible["deltaTSeconds"], 1200)
+                if scale == "tt":
+                    self.assertEqual(adjusted["longitudes"], compatible["longitudes"])
+                    self.assertGreater(abs(adjusted["ascendant"] - compatible["ascendant"]), 1)
+                else:
+                    self.assertNotEqual(adjusted["longitudes"]["Moon"], compatible["longitudes"]["Moon"])
 
 
 @skipUnless(

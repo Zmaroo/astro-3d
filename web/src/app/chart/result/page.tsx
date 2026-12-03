@@ -8,13 +8,16 @@ import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type NatalSmallB
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
-    ECLIPTIC_FRAMES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime, isHistoricalScale,
-    isHouseSystem, isLunarNodeModel, isZodiacMode,
-    type EclipticFrame, type HistoricalTime, type HouseSystem, type LunarNodeModel, type NatalApiError,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    type EclipticFrame, type HistoricalDeltaTModel, type HistoricalTime, type HouseSystem, type LunarNodeModel, type NatalApiError,
     type NatalChartResponse, type ZodiacMode,
 } from "@/lib/natalChart";
 
-type ChartTimeInput = { instant: string; timeZone: string } | { historical: HistoricalTime };
+type ChartTimeInput = { instant: string; timeZone: string } | {
+    historical: HistoricalTime;
+    deltaTModel: HistoricalDeltaTModel;
+};
 
 interface NatalChartInput {
     epoch: ChartTimeInput;
@@ -130,6 +133,8 @@ function ChartResultContent() {
     const historical = params.get("historical");
     const calendar = params.get("calendar");
     const scale = params.get("scale");
+    const deltaT = params.get("deltaT");
+    const deltaTModel = deltaT ?? "de441-adjusted";
     const lat = params.get("lat");
     const lon = params.get("lon");
     const houseSystem = params.get("house");
@@ -139,15 +144,23 @@ function ChartResultContent() {
     const nodes = params.get("nodes");
     const asteroids = selectedAsteroidNames(params);
     const legacyDate = params.get("date");
-    const editValues = { date: legacyDate, tz: timeZone, historical, calendar, scale, lat, lon, house: houseSystem, zodiac, frame, nodes };
+    const editValues = { date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon, house: houseSystem, zodiac, frame, nodes };
     const editHref = editChartLink(editValues, asteroids);
 
     let epoch: ChartTimeInput;
+    if (!isHistoricalDeltaTModel(deltaTModel) || (deltaT !== null && historical === null)) {
+        return (
+            <ChartError
+                message="This link has an invalid ΔT setting. Choose an Earth rotation model under Historical date."
+                editHref={editChartLink({ ...editValues, deltaT: null }, asteroids)}
+            />
+        );
+    }
     if (historical !== null) {
         if (instant !== null || !isHistoricalDateTime(historical) || !isHistoricalCalendar(calendar) || !isHistoricalScale(scale)) {
             return <ChartError message="This link needs one historical date and time, calendar, and time scale." editHref={editHref} />;
         }
-        epoch = { historical: { dateTime: historical, calendar, scale } };
+        epoch = { historical: { dateTime: historical, calendar, scale }, deltaTModel };
     } else {
         if (!instant && legacyDate) {
             return <ChartError message="This link needs a birthplace time zone. Open the birth details and choose the zone to calculate the chart." editHref={editHref} />;
@@ -211,7 +224,9 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        ...("historical" in epoch ? { historical: epoch.historical } : { instant: epoch.instant }),
+                        ...("historical" in epoch
+                            ? { historical: epoch.historical, deltaTModel: epoch.deltaTModel }
+                            : { instant: epoch.instant }),
                         latitude, longitude, houseSystem, zodiac, lunarNodes,
                         ...(eclipticFrame !== "standard" ? { eclipticFrame } : {}),
                         ...(asteroids.length ? { asteroids } : {}),
@@ -226,7 +241,9 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                 }
                 if (
                     !result.ok || data.zodiac !== zodiac || data.eclipticFrame !== eclipticFrame || data.lunarNodes?.model !== lunarNodes
-                    || ("historical" in epoch ? !data.historical : !data.instant)
+                    || ("historical" in epoch
+                        ? !data.historical || data.deltaTModel !== epoch.deltaTModel
+                        : !data.instant)
                 ) {
                     throw new Error("Unexpected natal chart response");
                 }
@@ -265,6 +282,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
         const place = { lat: String(latitude), lon: String(longitude) };
         const replayTime: Record<string, string> = "historical" in epoch ? {
             historical: epoch.historical.dateTime, calendar: epoch.historical.calendar, scale: epoch.historical.scale,
+            ...(epoch.deltaTModel !== "de441-adjusted" ? { deltaT: epoch.deltaTModel } : {}),
         } : { instant: epoch.instant, tz: epoch.timeZone };
         const editTime: Record<string, string> = "historical" in epoch
             ? replayTime : { date: localDateTime(epoch.instant, epoch.timeZone), tz: epoch.timeZone };
@@ -296,6 +314,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
     const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === response.houseSystem)?.label;
     const zodiacLabel = ZODIAC_MODES.find(({ id }) => id === response.zodiac)?.label;
     const frameLabel = ECLIPTIC_FRAMES.find(({ id }) => id === response.eclipticFrame)?.label;
+    const deltaTLabel = HISTORICAL_DELTA_T_MODELS.find(({ id }) => id === response.deltaTModel)?.label;
     const nodePlacements = chart.lunarNodes;
     const asteroidPlacements = chart.asteroids ?? [];
     const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
@@ -319,7 +338,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                         <p className="text-sm text-neutral-400 mt-1">{zodiacLabel} zodiac</p>
                         {response.kernel && (response.historical || response.kernel.name === "DE441") && (
                             <p className="text-xs text-neutral-400 mt-1">
-                                {response.kernel.name} · ΔT {response.deltaTSeconds.toFixed(3)} s ({response.deltaTModel})
+                                {response.kernel.name} · ΔT {response.deltaTSeconds.toFixed(3)} s · {deltaTLabel}
                             </p>
                         )}
                         {response.historical && (
