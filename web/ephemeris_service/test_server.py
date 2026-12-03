@@ -5,6 +5,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from http import HTTPStatus
+from itertools import product
 from math import atan2, degrees, isfinite
 from pathlib import Path
 from threading import Thread
@@ -159,7 +160,8 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.20.0")
+        self.assertEqual(chart["engineVersion"], "0.24.0")
+        self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
         self.assertEqual(chart["deltaTModel"], "default")
         self.assertEqual(len(chart["longitudes"]), 10)
@@ -319,6 +321,9 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"zodiac": "sidereal"}, "invalid_zodiac"),
             ({"zodiac": None}, "invalid_zodiac"),
             ({"zodiac": ["lahiri"]}, "invalid_zodiac"),
+            ({"eclipticFrame": "unknown"}, "invalid_ecliptic_frame"),
+            ({"eclipticFrame": None}, "invalid_ecliptic_frame"),
+            ({"eclipticFrame": ["vondrak"]}, "invalid_ecliptic_frame"),
             ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
             ({"lunarNodes": None}, "invalid_lunar_nodes"),
             ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),
@@ -439,6 +444,46 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["asteroids"], {})
         self.assertEqual(chart["unavailableAsteroids"], ["Chiron"])
 
+    def test_opt_in_vondrak_uses_engine_longitudes_and_houses(self):
+        birth = {"dateTime": "-0584-05-28T12:00", "calendar": "julian", "scale": "tt"}
+        payload = {
+            "historical": birth,
+            "latitude": 38.5,
+            "longitude": 34.5,
+            "houseSystem": "placidus",
+            "zodiac": "lahiri",
+            "lunarNodes": "mean",
+        }
+        status, standard = self._post("chart", payload)
+        self.assertEqual(status, HTTPStatus.OK, standard)
+        self.assertEqual(
+            (status, standard), self._post("chart", {**payload, "eclipticFrame": "standard"})
+        )
+        status, chart = self._post("chart", {**payload, "eclipticFrame": "vondrak"})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        reference = self.historical_engine.calculate_julian_date(
+            1507900,
+            38.5,
+            34.5,
+            scale="tt",
+            house_system="placidus",
+            zodiac="sidereal",
+            ayanamsa="lahiri",
+            lunar_nodes="mean",
+            ecliptic_frame="vondrak",
+        )
+        self.assertEqual(chart["eclipticFrame"], "vondrak")
+        self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+        self.assertEqual(chart["houseCusps"], reference.house_cusps)
+        self.assertEqual(chart["ascendant"], reference.ascendant)
+        self.assertEqual(chart["midheaven"], reference.midheaven)
+        self.assertEqual(
+            chart["lunarNodes"], {"model": "mean", **reference.lunar_node_longitudes["mean"]}
+        )
+        self.assertNotEqual(chart["houseCusps"], standard["houseCusps"])
+        for key in ("kernel", "deltaTModel", "deltaTSeconds"):
+            self.assertEqual(chart[key], standard[key])
+
     def test_pre_1550_legacy_instant_uses_the_same_historical_kernel(self):
         status, chart = self._post(
             "chart",
@@ -457,27 +502,32 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
 
     def test_shared_clock_preserves_subsecond_handoff_and_cusp_continuity(self):
         payload = {"latitude": 40, "longitude": 0, "houseSystem": "placidus"}
-        for scale, before, after in (
+        boundaries = (
             ("tt", "1549-12-31T23:59:59.999999", "1550-01-01T00:00:00"),
             # The adjusted clock places the TT cutoff between these UT1 microseconds.
             ("ut1", "1549-12-31T23:56:41.978508", "1549-12-31T23:56:41.978509"),
-        ):
-            with self.subTest(scale=scale):
+        )
+        for frame, (scale, before, after) in product(("standard", "vondrak"), boundaries):
+            with self.subTest(eclipticFrame=frame, scale=scale):
+                options = {**payload, "eclipticFrame": frame}
                 charts = []
                 for date_time, name in ((before, "DE441"), (after, "DE440")):
                     birth = {"dateTime": date_time, "calendar": "gregorian", "scale": scale}
-                    status, chart = self._post("chart", {**payload, "historical": birth})
+                    status, chart = self._post("chart", {**options, "historical": birth})
                     self.assertEqual(status, HTTPStatus.OK, chart)
                     self.assertEqual(chart["kernel"]["name"], name)
                     self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+                    self.assertEqual(chart["eclipticFrame"], frame)
                     charts.append(chart)
                     if scale == "ut1":
                         instant = date_time + "Z"
-                        status, civil = self._post("chart", {**payload, "instant": instant})
+                        status, civil = self._post("chart", {**options, "instant": instant})
                         self.assertEqual(status, HTTPStatus.OK, civil)
                         self.assertEqual(civil["instant"], instant)
                         self.assertEqual(civil["timePolicy"], "civil-time-as-ut1")
-                        for key in ("kernel", "deltaTModel", "deltaTSeconds", "houseCusps"):
+                        for key in (
+                            "kernel", "deltaTModel", "deltaTSeconds", "houseCusps", "eclipticFrame"
+                        ):
                             self.assertEqual(civil[key], chart[key], key)
                 self.assertAlmostEqual(
                     charts[0]["deltaTSeconds"], charts[1]["deltaTSeconds"], places=7
