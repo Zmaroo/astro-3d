@@ -11,7 +11,6 @@ import { getPlanetEci } from "@/lib/ephemeris";
 // Components
 import { Earth } from "@/components/scene/Earth";
 import { AsteroidBodies, AsteroidOverlayControls, useAsteroidPositions } from "@/components/scene/Asteroids";
-import { LunarNodes } from "@/components/scene/LunarNodes";
 import { ObjectLabel } from "@/components/scene/ObjectLabel";
 import { Planets } from "@/components/scene/Planets";
 import { ZodiacRing } from "@/components/scene/ZodiacRing";
@@ -112,7 +111,6 @@ function SceneContent({ simDate, asteroidPositions, selectedAsteroid, onSelectAs
             <MoonWithLogic simDate={simDate} />
             <Planets simDate={simDate} sunLightRef={sunLightRef} />
             <ZodiacRing />
-            <LunarNodes simDate={simDate} />
             <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
 
             <EffectComposer>

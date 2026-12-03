@@ -44,12 +44,9 @@ export function PlanetOrbit({ name, simDate }: { name: PlanetName; simDate: Date
             const pos = getPlanetEci(new Date(t), name);
             pts.push(getVisualPosition(pos));
         }
-        const curve = new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.15);
-        const smoothCount = Math.min(720, Math.max(240, steps * 4));
-        const smoothPoints = curve.getPoints(smoothCount);
-        const labelIndex = Math.floor(smoothPoints.length / 2);
-        const labelPosition = smoothPoints[labelIndex] ? smoothPoints[labelIndex].clone() : new THREE.Vector3();
-        return { points: smoothPoints, labelPosition };
+        const labelIndex = Math.floor(pts.length / 2);
+        const labelPosition = pts[labelIndex] ? pts[labelIndex].clone() : new THREE.Vector3();
+        return { points: pts, labelPosition };
     }, [name, orbitEpochKey]);
 
     return (
