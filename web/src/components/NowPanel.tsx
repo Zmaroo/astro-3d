@@ -1,47 +1,96 @@
 "use client";
 
-import React, { useMemo, useState, useEffect } from "react";
-import { useTime } from "./timeContext";
-import { computeChart, ChartResult } from "@/lib/astrology";
+import { useEffect, useRef, useState } from "react";
+
+import { chartFromPositions, computeChart, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getAspectInterpretation } from "@/lib/interpretation";
+import { fetchLiveChart, LIVE_CHART_SITE } from "@/lib/liveChart";
+
+import { useTime } from "./timeContext";
+
+interface LiveSnapshot {
+    instant: number;
+    chart: ChartResult;
+    source: "engine" | "browser";
+}
+
+function browserChart(instant: number): LiveSnapshot {
+    return {
+        instant,
+        chart: computeChart({ date: new Date(instant), lat: LIVE_CHART_SITE.latitude, lon: LIVE_CHART_SITE.longitude }),
+        source: "browser",
+    };
+}
 
 export default function NowPanel() {
-    const { simDate } = useTime();
-    const [chart, setChart] = useState<ChartResult | null>(null);
+    const { simDate, isPaused, seekRevision } = useTime();
+    const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
+    const epoch = useRef(simDate.getTime());
+    const requestedRevision = useRef(-1);
 
-    // Default location (London for generic "Universal" feel, or 0,0)
-    const lat = 51.5;
-    const lon = 0.0;
-
-    const lastUpdate = React.useRef(0);
     useEffect(() => {
-        // Throttle chart computation to ~1 second to save CPU
-        const now = Date.now();
-        if (now - lastUpdate.current > 1000) {
-            const res = computeChart({ date: simDate, lat, lon });
-            setChart(res);
-            lastUpdate.current = now;
-        }
+        epoch.current = simDate.getTime();
     }, [simDate]);
 
-    if (!chart) return null;
+    useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+
+        async function refresh() {
+            const instant = epoch.current;
+            if (requestedRevision.current !== seekRevision) {
+                requestedRevision.current = seekRevision;
+                setSnapshot(browserChart(instant));
+            }
+
+            let retry = false;
+            try {
+                const positions = await fetchLiveChart(instant, signal);
+                if (signal.aborted) return;
+                if (positions) {
+                    setSnapshot({
+                        instant: positions.instant,
+                        chart: chartFromPositions(positions.longitudes, positions.houseCusps, positions),
+                        source: "engine",
+                    });
+                } else {
+                    setSnapshot(browserChart(instant));
+                }
+            } catch {
+                if (signal.aborted) return;
+                setSnapshot(browserChart(instant));
+                retry = true;
+            }
+
+            if (!isPaused || retry) timer = setTimeout(refresh, isPaused ? 5000 : 1000);
+        }
+
+        // A new seek supersedes the prior request. Coalesce rapid slider events.
+        let timer = setTimeout(refresh, 100);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [isPaused, seekRevision]);
+
+    if (!snapshot) return null;
+    const { chart, instant, source } = snapshot;
+    const chartDate = new Date(instant);
 
     const sunData = chart.planets.find(p => p.name === "Sun");
     const moonData = chart.planets.find(p => p.name === "Moon");
-    // Ascendant is in chart.ascendant (degree). Need to convert to sign.
-    const ascSignName = chart.houses[0].sign; // Housing 1 is ASC sign? Yes our logic sets house 1 cusp.
-    // Wait, chart.houses[0] is House 1. Its sign is the sign of the cusp.
-    // House data: { number, degree, sign }
+    const ascSignName = getZodiacSign(chart.ascendant).sign;
 
     const topAspects = chart.aspects.slice(0, 5);
 
     return (
-        <div className="fixed top-4 left-4 w-80 max-h-[90vh] overflow-y-auto bg-black/40 backdrop-blur-md text-white rounded-xl border border-white/10 p-4 shadow-2xl z-40 scrollbar-hide">
+        <div className="fixed top-4 left-4 w-80 max-h-[90vh] overflow-y-auto bg-black/40 backdrop-blur-md text-white rounded-xl border border-white/10 p-4 shadow-2xl z-40 scrollbar-hide" data-live-chart-source={source}>
             <h2 className="text-xl font-bold mb-1 bg-gradient-to-r from-purple-400 to-pink-300 bg-clip-text text-transparent">
                 Cosmic Waiter
             </h2>
             <p className="text-xs text-neutral-400 mb-4">
-                {simDate.toLocaleString()}
+                <time dateTime={chartDate.toISOString()}>{chartDate.toLocaleString()}</time>
+                {source === "browser" && <span> · Browser estimate</span>}
             </p>
 
             {/* Big 3 */}

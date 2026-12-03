@@ -38,6 +38,10 @@ Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the
 
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
 
+## Live position panel
+
+The **Cosmic Waiter** panel reads the local chart service for the simulated instant. It uses apparent geocentric tropical positions for signs and aspects, and Placidus houses at the panel’s existing London reference location. The timestamp belongs to the displayed chart snapshot. During playback the panel requests a fresh chart about once per real-time second. Scrubbing cancels a superseded request. If service data is unavailable, the panel displays the browser calculation and labels it as a browser estimate.
+
 ## Historical natal charts
 
 For historical charts back to 2000 BCE, provision the extended DE441 excerpt from the engine’s documented NAIF recipe. Its SHA-256 is `702e7499c381cef04b092b31e97177636f02daf04b474c5aa78356288a085911`. Set the extended kernel path before starting the Python service. [Extended DE441 recipe and coverage](https://github.com/Zmaroo/chart-ephemeris/blob/v0.24.0/ephemeris-provenance/README.md#de441-coverage-through-2000-bce) · [JPL ephemeris reference](https://ssd.jpl.nasa.gov/doc/de440_de441.html)
@@ -64,7 +68,7 @@ The natal endpoint accepts an explicit `historical` object with `dateTime`, `cal
 
 The scene uses DE440 for the Sun, Moon, and seven planets from Mercury through Neptune when the local service covers the simulation time. `POST /api/natal/scene-positions` accepts a UTC `start`, an integer `stepMinutes` from 1 to 1440, and a `count` from 2 to 256. Each returned position is a simultaneous Earth-centered vector in the standard true ecliptic and equinox of date, in AU. The renderer maps `[x, y, z]` to `[x, z, −y]`. The Sun mesh and directional light share one vector.
 
-The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. The orbit trails and live position panel continue to use their existing browser calculations. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
+The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
 
 ## Asteroids
 
