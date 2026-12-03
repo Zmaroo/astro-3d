@@ -4,7 +4,7 @@ import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ASTEROID_NAMES, appendAsteroids, selectedAsteroidNames, type AsteroidName } from "@/lib/asteroids";
+import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
     HOUSE_SYSTEMS, isHouseSystem, isLunarNodeModel, type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
@@ -31,7 +31,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [nodes, setNodes] = useState<LunarNodeModel | "">(
         isLunarNodeModel(requestedNodes) ? requestedNodes : "",
     );
-    const [asteroids, setAsteroids] = useState<AsteroidName[]>(() => selectedAsteroidNames(params));
+    const [asteroids, setAsteroids] = useState<NatalSmallBodyName[]>(() => selectedAsteroidNames(params));
     const [timeZones, setTimeZones] = useState(["UTC"]);
     const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
     const [occurrence, setOccurrence] = useState<TimeOccurrence>();
@@ -257,9 +257,9 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 </div>
 
                 <fieldset>
-                    <legend className={labelClass}>Asteroids (optional)</legend>
+                    <legend className={labelClass}>Small bodies (optional)</legend>
                     <div className="grid grid-cols-2 gap-2">
-                        {ASTEROID_NAMES.map((name) => (
+                        {NATAL_SMALL_BODY_NAMES.map((name) => (
                             <label key={name} className="flex cursor-pointer items-center gap-2 rounded border border-neutral-700 bg-black px-3 py-2 text-sm">
                                 <input
                                     type="checkbox"
@@ -268,7 +268,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                     checked={asteroids.includes(name)}
                                     onChange={(event) => {
                                         const { checked } = event.target;
-                                        setAsteroids((selected) => ASTEROID_NAMES.filter(
+                                        setAsteroids((selected) => NATAL_SMALL_BODY_NAMES.filter(
                                             (candidate) => candidate === name ? checked : selected.includes(candidate),
                                         ));
                                     }}

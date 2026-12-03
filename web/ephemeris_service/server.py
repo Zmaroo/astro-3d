@@ -25,13 +25,17 @@ from chart_ephemeris.timescale import time_from_ut1
 from skyfield.api import load
 from skyfield.errors import EphemerisRangeError
 
-ENGINE_VERSION = "0.15.0"
+ENGINE_VERSION = "0.16.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
     "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
     "Juno": "c12fbc3b1b52bfc9a915f03d0c6f437b9507d79d91eb2d5e55083bff264ba589",
     "Vesta": "8d8b09d12f11a4b3d12a934cae9803f10c98a44bef16a9c5bbb02e7398d7b926",
+}
+NATAL_SMALL_BODY_KERNEL_SHA256 = {
+    **ASTEROID_KERNEL_SHA256,
+    "Chiron": "2442d473e24d25b423141174db6d9af9a28a0d48ff7d1a4efc6320bea5efbe13",
 }
 HOUSE_SYSTEMS = (
     "placidus",
@@ -175,15 +179,16 @@ def _requested_asteroids(payload: dict[str, object]) -> tuple[str, ...]:
     names = payload["asteroids"]
     if (
         not isinstance(names, list)
-        or len(names) > len(ASTEROID_KERNEL_SHA256)
+        or len(names) > len(NATAL_SMALL_BODY_KERNEL_SHA256)
         or any(
-            not isinstance(name, str) or name not in ASTEROID_KERNEL_SHA256
+            not isinstance(name, str) or name not in NATAL_SMALL_BODY_KERNEL_SHA256
             for name in names
         )
         or len(set(names)) != len(names)
     ):
         raise _invalid(
-            "invalid_asteroids", "Choose any of Ceres, Pallas, Juno, and Vesta once each."
+            "invalid_asteroids",
+            "Choose any of Ceres, Pallas, Juno, Vesta, and Chiron once each.",
         )
     return tuple(names)
 
@@ -339,9 +344,13 @@ def calculate_asteroid_positions(
             "invalid_asteroid_batch", "The requested instants must be valid UTC dates."
         ) from exc
 
+    configured_asteroids = engine.asteroid_kernel_paths
+    scene_names = tuple(
+        name for name in ASTEROID_KERNEL_SHA256 if name in configured_asteroids
+    )
     try:
         positions = engine.asteroid_positions_tt(
-            [_scene_tt_parts(instant) for instant in instants]
+            [_scene_tt_parts(instant) for instant in instants], asteroid_names=scene_names
         )
     except RuntimeError as exc:
         if not isinstance(exc.__cause__, EphemerisRangeError):
@@ -473,7 +482,7 @@ def _asteroid_kernel_paths(directory: str | None) -> dict[str, Path]:
         )
     return {
         name: path
-        for name in ASTEROID_KERNEL_SHA256
+        for name in NATAL_SMALL_BODY_KERNEL_SHA256
         if (path := root / f"{name.lower()}.bsp").is_file()
     }
 
@@ -500,7 +509,7 @@ def main() -> None:
         if engine.kernel_sha256 != DE440_SHA256:
             raise SystemExit("The JPL kernel does not match the pinned DE440 SHA-256.")
         for name, digest in engine.asteroid_kernel_sha256.items():
-            if digest != ASTEROID_KERNEL_SHA256[name]:
+            if digest != NATAL_SMALL_BODY_KERNEL_SHA256[name]:
                 raise SystemExit(
                     f"The {name} kernel does not match the pinned JPL Horizons SHA-256."
                 )
