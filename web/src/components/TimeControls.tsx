@@ -24,16 +24,13 @@ export default function TimeControls() {
         });
     };
 
-    // Scrubber: Change time within the current day (or just shift relative)
     const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
-        // Value 0-100 mapped to 0-24 hours of the current sim day?
-        // Or just a relative shift?
-        // Let's make it set the hour/minute of the current simDate.
-        const val = parseFloat(e.target.value); // 0 to 24
+        // The slider uses hundredths of an hour. Convert its integer ticks
+        // before flooring to minutes so exact values like 1.20 land at 1:12.
+        const hourTicks = Math.round(Number(e.target.value) * 100);
+        const minuteOfDay = Math.floor(hourTicks * 60 / 100);
         const d = new Date(simDate);
-        const h = Math.floor(val);
-        const m = Math.floor((val - h) * 60);
-        d.setHours(h, m, 0, 0);
+        d.setHours(Math.floor(minuteOfDay / 60), minuteOfDay % 60, 0, 0);
         setSimDate(d);
     };
 

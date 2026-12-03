@@ -7,10 +7,15 @@ import { useTexture } from "@react-three/drei";
 import { SCENE_CONFIG } from "@/lib/config";
 import { PlanetName, getPlanetEci } from "@/lib/ephemeris";
 import { getVisualPosition } from "@/lib/scenePosition";
+import { eclipticToScenePosition, type SceneVector } from "@/lib/sunMoonScene";
 import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
 
-export function Planets({ simDate, sunLightRef }: { simDate: Date, sunLightRef: React.RefObject<THREE.DirectionalLight | null> }) {
+export function Planets({ simDate, sunPosition, sunLightRef }: {
+    simDate: Date;
+    sunPosition: SceneVector | undefined;
+    sunLightRef: React.RefObject<THREE.DirectionalLight | null>;
+}) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);
 
     // Load Textures
@@ -40,11 +45,14 @@ export function Planets({ simDate, sunLightRef }: { simDate: Date, sunLightRef: 
     // Refs for updating positions
     const groupRef = useRef<THREE.Group>(null!);
 
+    // Update sunlight before Earth's shader observes the light direction.
     useFrame(() => {
         if (!groupRef.current) return;
 
         // Update Sun Position
-        const sunEci = getPlanetEci(simDate, "Sun");
+        const sunEci = sunPosition
+            ? new THREE.Vector3(...eclipticToScenePosition(sunPosition))
+            : getPlanetEci(simDate, "Sun");
         const sunPos = getVisualPosition(sunEci);
 
         // Light follows Sun
@@ -63,7 +71,7 @@ export function Planets({ simDate, sunLightRef }: { simDate: Date, sunLightRef: 
                 group.position.copy(getVisualPosition(eci));
             }
         });
-    });
+    }, -1);
 
     return (
         <group ref={groupRef}>

@@ -15,8 +15,10 @@ import { ObjectLabel } from "@/components/scene/ObjectLabel";
 import { Planets } from "@/components/scene/Planets";
 import { ZodiacRing } from "@/components/scene/ZodiacRing";
 import { StarField } from "@/components/scene/StarField";
+import { useSunMoonPositions } from "@/components/scene/useSunMoonPositions";
 import type { AsteroidName, AsteroidPositions } from "@/lib/asteroids";
 import type { AsteroidVector } from "@/lib/asteroidScene";
+import { eclipticToScenePosition, type SceneVector, type SunMoonPositions } from "@/lib/sunMoonScene";
 
 function Moon({ simDate }: { simDate: Date }) {
     // Moon is small enough to keep here or extract if needed.
@@ -50,7 +52,7 @@ function Moon({ simDate }: { simDate: Date }) {
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 
-function MoonWithLogic({ simDate }: { simDate: Date }) {
+function MoonWithLogic({ simDate, moonPosition }: { simDate: Date; moonPosition: SceneVector | undefined }) {
     const [hovered, setHovered] = useState(false);
     const moonRef = useRef<THREE.Mesh>(null!);
     const [moonAlbedo] = useTexture(["/textures/moon/moon_albedo.jpg"], (t) => {
@@ -58,12 +60,16 @@ function MoonWithLogic({ simDate }: { simDate: Date }) {
     });
 
     useFrame(() => {
-        const pos = getPlanetEci(simDate, "Moon");
         // Scale logic duplicated from original Scene.tsx
         // Moon is at ~0.00257 AU. Scale * 1000 = 2.57 units.
         const scale = 1000;
         if (moonRef.current) {
-            moonRef.current.position.set(pos.x * scale, pos.y * scale, pos.z * scale);
+            if (moonPosition) {
+                moonRef.current.position.set(...eclipticToScenePosition(moonPosition));
+            } else {
+                moonRef.current.position.copy(getPlanetEci(simDate, "Moon"));
+            }
+            moonRef.current.position.multiplyScalar(scale);
             moonRef.current.rotation.y += 0.001;
         }
     });
@@ -89,8 +95,9 @@ function MoonWithLogic({ simDate }: { simDate: Date }) {
     );
 }
 
-function SceneContent({ simDate, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure }: {
+function SceneContent({ simDate, sunMoonPositions, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure }: {
     simDate: Date;
+    sunMoonPositions: SunMoonPositions | null;
     asteroidPositions: AsteroidPositions<AsteroidVector>;
     selectedAsteroid: AsteroidName | null;
     onSelectAsteroid: (name: AsteroidName) => void;
@@ -108,8 +115,8 @@ function SceneContent({ simDate, asteroidPositions, selectedAsteroid, onSelectAs
             <directionalLight ref={sunLightRef} position={[20, 0, 0]} intensity={2.8} />
 
             <Earth sunLight={sunLightRef} simDate={simDate} />
-            <MoonWithLogic simDate={simDate} />
-            <Planets simDate={simDate} sunLightRef={sunLightRef} />
+            <MoonWithLogic simDate={simDate} moonPosition={sunMoonPositions?.Moon} />
+            <Planets simDate={simDate} sunPosition={sunMoonPositions?.Sun} sunLightRef={sunLightRef} />
             <ZodiacRing />
             <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
 
@@ -127,6 +134,7 @@ export default function Scene() {
     const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
     const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
     const asteroids = useAsteroidPositions(showAsteroids ? simDate.getTime() : null);
+    const sunMoonPositions = useSunMoonPositions(simDate.getTime());
 
     function toggleAsteroids() {
         setShowAsteroids(!showAsteroids);
@@ -139,7 +147,7 @@ export default function Scene() {
 
     return (
         <>
-            <div className="fixed inset-0">
+            <div className="fixed inset-0" data-scene-ephemeris={sunMoonPositions ? "engine" : "browser"}>
                 <Canvas
                     shadows
                     camera={{ position: [0, 6, 12], fov: 45 }}
@@ -151,6 +159,7 @@ export default function Scene() {
                 >
                     <SceneContent
                         simDate={simDate}
+                        sunMoonPositions={sunMoonPositions}
                         asteroidPositions={asteroids.positions}
                         selectedAsteroid={selectedAsteroid}
                         onSelectAsteroid={setSelectedAsteroid}
