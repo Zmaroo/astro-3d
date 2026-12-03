@@ -55,8 +55,35 @@ export interface NatalApiError {
     choices?: BirthTimeChoice[];
 }
 
-export interface NatalChartResponse {
-    instant: string;
+export type HistoricalCalendar = "gregorian" | "julian";
+export type HistoricalScale = "ut1" | "tt";
+
+export function isHistoricalCalendar(value: unknown): value is HistoricalCalendar {
+    return value === "gregorian" || value === "julian";
+}
+
+export function isHistoricalScale(value: unknown): value is HistoricalScale {
+    return value === "ut1" || value === "tt";
+}
+
+const HISTORICAL_DATE_TIME = /^[+-]?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/;
+
+export function isHistoricalDateTime(value: unknown): value is string {
+    return typeof value === "string" && HISTORICAL_DATE_TIME.test(value);
+}
+
+export interface HistoricalTime {
+    dateTime: string;
+    calendar: HistoricalCalendar;
+    scale: HistoricalScale;
+}
+
+interface HistoricalEpoch extends HistoricalTime {
+    julianDate: number;
+    fraction: number;
+}
+
+interface NatalChartFields {
     houseSystem: HouseSystem;
     zodiac: ZodiacMode;
     longitudes: Record<PlanetName | "Pluto", number>;
@@ -68,6 +95,12 @@ export interface NatalChartResponse {
     asteroids?: NatalSmallBodyPositions;
     unavailableAsteroids?: NatalSmallBodyName[];
     engineVersion: string;
+    kernel: { name: "DE440" | "DE441"; sha256: string; profile?: "de441-historical" };
     deltaTSeconds: number;
-    timePolicy: "utc-to-tt" | "civil-time-as-ut1";
+    deltaTModel: "default" | "de441-adjusted";
 }
+
+export type NatalChartResponse = NatalChartFields & (
+    | { instant: string; historical?: never; timePolicy: "utc-to-tt" | "civil-time-as-ut1" }
+    | { historical: HistoricalEpoch; instant?: never; timePolicy: "historical-tt" | "historical-ut1" }
+);

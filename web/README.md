@@ -22,11 +22,11 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.16 wheel into a Python 3.12+ virtual environment. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package.
+From `web`, install the private Chart Ephemeris v0.20 wheel into a Python 3.12+ virtual environment. Build the wheel from the pinned engine checkout with `python -m pip wheel --no-deps --wheel-dir dist .`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.20 source](https://github.com/Zmaroo/chart-ephemeris/tree/1edd1cadbed2fd06e72337eae2b65f8dac41dbdc)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install /path/to/chart_ephemeris-0.16.0-py3-none-any.whl
+.venv/bin/python -m pip install /path/to/chart_ephemeris-0.20.0-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -38,12 +38,28 @@ Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the
 
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
 
+## Historical natal charts
+
+For pre-1550 charts, provision the pinned DE441 excerpt from the engine’s documented NAIF recipe. Its SHA-256 is `54a7dfad900c7d198c6a0fb4d6a93e91f14fec5f55b47e8da1fc042a8c0113be`. Set the historical kernel path before starting the Python service. [DE441 excerpt recipe and coverage](https://github.com/Zmaroo/chart-ephemeris/blob/1edd1cadbed2fd06e72337eae2b65f8dac41dbdc/ephemeris-provenance/README.md#historical-julian-dates-and-de441), [JPL ephemeris reference](https://ssd.jpl.nasa.gov/doc/de440_de441.html)
+
+```bash
+CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
+CHART_EPHEMERIS_HISTORICAL_KERNEL=/path/to/naif-de441-historical.bsp \
+.venv/bin/python -m ephemeris_service.server
+```
+
+Choose the historical date option for an explicitly recorded calendar and time scale. Enter the date and time as `1500-07-01T12:00` or use astronomical year numbering for BCE records. Enter `0000` for 1 BCE and `-0584` for 585 BCE. Choose Julian or proleptic Gregorian as recorded, and UT1 for Universal Time or TT for Terrestrial Time. Shared links preserve the historical date, calendar, and time scale. The chart result shows the selected kernel and applied ΔT. [Historical Earth-rotation estimates](https://ssd.jpl.nasa.gov/horizons/manual.html#long_term)
+
+Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 profile and uses DE440 from that boundary forward. For a UT1 input, the service uses the standard clock to determine which side of the boundary the epoch falls on. The DE441 chart calculation uses the engine’s automatic `de441-adjusted` model. The earliest supported epoch is JD 1465026.5 TDB, January 2, 702 BCE in the proleptic Gregorian calendar. Small bodies requested outside their kernel coverage appear as unavailable. The animated overlay uses DE440 and the modern asteroid kernels. [Engine clock selection and validation](https://github.com/Zmaroo/chart-ephemeris/blob/1edd1cadbed2fd06e72337eae2b65f8dac41dbdc/ephemeris-provenance/README.md#automatic-de441-clock-selection)
+
+The natal endpoint accepts an explicit `historical` object with `dateTime`, `calendar` (`"gregorian"` or `"julian"`), and `scale` (`"ut1"` or `"tt"`) in place of `instant`. It returns the two-part Julian date for that input in `historical`, plus the kernel fingerprint, model, and applied ΔT. To require the configured DE441 cases during API integration tests, set `ASTRO_3D_TEST_REQUIRE_HISTORICAL=1` when running `npm test`.
+
 ## Asteroids
 
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.16.0-py3-none-any.whl[asteroids]"
+.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.20.0-py3-none-any.whl[asteroids]"
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server

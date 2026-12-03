@@ -4,30 +4,40 @@ import json
 import logging
 import os
 import re
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from typing import Literal, cast
+from typing import Literal, TypedDict, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import chart_ephemeris
 from chart_ephemeris import (
     Ephemeris,
+    KernelCoverageError,
     KochUnavailable,
     PlacidusUnavailable,
     QuadrantHousesUnavailable,
 )
 from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
 from chart_ephemeris.engine import HouseSystem
-from chart_ephemeris.timescale import time_from_ut1
+from chart_ephemeris.timescale import (
+    JulianDateScale,
+    time_from_julian_date,
+    time_from_ut1,
+)
 from skyfield.api import load
+from skyfield.constants import DAY_S
 from skyfield.errors import EphemerisRangeError
+from skyfield.timelib import julian_day
 
-ENGINE_VERSION = "0.16.0"
+ENGINE_VERSION = "0.20.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
+DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
+DE441_PROFILE = "de441-historical"
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
     "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
@@ -56,6 +66,10 @@ LOCAL_TIME = re.compile(
 UTC_TIME = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
 )
+HISTORICAL_TIME = re.compile(
+    r"([+-]?[0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})"
+    r"(?::([0-9]{2})(?:\.([0-9]{1,6}))?)?"
+)
 MAX_BODY_BYTES = 4096
 LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +81,14 @@ class RequestError(Exception):
         super().__init__(message)
         self.status = status
         self.body = {"code": code, "message": message, **details}
+
+
+class HistoricalEpoch(TypedDict):
+    dateTime: str
+    calendar: Literal["gregorian", "julian"]
+    scale: JulianDateScale
+    julianDate: int
+    fraction: float
 
 
 def _invalid(code: str, message: str) -> RequestError:
@@ -195,16 +217,93 @@ def _requested_asteroids(payload: dict[str, object]) -> tuple[str, ...]:
     return tuple(names)
 
 
-def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, object]:
-    raw_instant = payload.get("instant")
+def _resolved_instant(raw_instant: object) -> datetime:
     if not isinstance(raw_instant, str) or not UTC_TIME.fullmatch(raw_instant):
         raise _invalid("invalid_instant", "A resolved UTC birth instant is required.")
     try:
-        instant = datetime.fromisoformat(raw_instant)
+        return datetime.fromisoformat(raw_instant)
     except ValueError as exc:
         raise _invalid(
             "invalid_instant", "A valid resolved UTC birth instant is required."
         ) from exc
+
+
+def _historical_epoch(value: object) -> HistoricalEpoch:
+    if not isinstance(value, dict):
+        raise _invalid("invalid_historical_time", "Enter a historical date and time.")
+    date_time = value.get("dateTime")
+    calendar = value.get("calendar")
+    scale = value.get("scale")
+    match = HISTORICAL_TIME.fullmatch(date_time) if isinstance(date_time, str) else None
+    if match is None:
+        raise _invalid(
+            "invalid_historical_time", "Enter a date and time such as 1500-06-15T12:00."
+        )
+    if calendar not in ("gregorian", "julian") or scale not in ("tt", "ut1"):
+        raise _invalid(
+            "invalid_historical_time", "Choose Gregorian or Julian and a TT or UT1 clock."
+        )
+    year, month, day, hour, minute = map(int, match.groups()[:5])
+    second = int(match[6] or "0")
+    microsecond = int((match[7] or "").ljust(6, "0"))
+    if not (1 <= month <= 12 and hour < 24 and minute < 60 and second < 60):
+        raise _invalid(
+            "invalid_historical_time", "Enter a valid historical date and time."
+        )
+
+    # An infinite cutover makes Skyfield use Julian rules for the entire calendar.
+    cutover = float("inf") if calendar == "julian" else None
+    start = julian_day(year, month, 1, julian_before=cutover)
+    following = julian_day(year, month + 1, 1, julian_before=cutover)
+    if not 1 <= day <= following - start:
+        raise _invalid(
+            "invalid_historical_time", "Enter a valid date in the selected calendar."
+        )
+
+    whole = int(start) + day - 2
+    seconds = hour * 3600 + minute * 60 + second + microsecond / 1_000_000
+    fraction = 0.5 + seconds / DAY_S
+    if fraction >= 1:
+        whole += 1
+        fraction -= 1
+    return HistoricalEpoch(
+        dateTime=date_time,
+        calendar=calendar,
+        scale=scale,
+        julianDate=whole,
+        fraction=fraction,
+    )
+
+
+def calculate_chart(
+    payload: dict[str, object],
+    engine: Ephemeris,
+    historical_engine: Ephemeris | None = None,
+) -> dict[str, object]:
+    historical = None
+    instant = None
+    birth: dict[str, object]
+    if "historical" in payload:
+        if "instant" in payload:
+            raise _invalid(
+                "invalid_historical_time", "Choose either a historical date or a resolved birth time."
+            )
+        historical = _historical_epoch(payload["historical"])
+        epoch = time_from_julian_date(
+            historical["julianDate"], historical["fraction"], scale=historical["scale"]
+        )
+        time_policy = f"historical-{historical['scale']}"
+        birth = {"historical": historical}
+    else:
+        instant = _resolved_instant(payload.get("instant"))
+        birth = {"instant": _utc_string(instant)}
+        if instant >= MODERN_UTC_START:
+            epoch = UTC_TIMESCALE.from_datetime(instant)
+            time_policy = "utc-to-tt"
+        else:
+            # Before the leap-second scale, preserve the civil-time approximation to UT1.
+            epoch = time_from_ut1(instant)
+            time_policy = "civil-time-as-ut1"
 
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
@@ -223,45 +322,58 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
     requested_asteroids = _requested_asteroids(payload)
+    # Use the standard clock for routing, then let the selected kernel choose its
+    # calculation model. Compare TT in two parts to preserve the handoff instant.
+    if (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0:
+        if historical_engine is None:
+            raise _invalid(
+                "historical_kernel_unavailable",
+                "This chart requires the historical JPL DE441 kernel.",
+            )
+        engine = historical_engine
+
+    kernel_profile = engine.kernel_profile
+    kernel_name = "DE441" if kernel_profile is not None else "DE440"
+    kernel = {"name": kernel_name, "sha256": engine.kernel_sha256}
+    if kernel_profile is not None:
+        kernel["profile"] = kernel_profile.name
+
     configured_asteroids = engine.asteroid_kernel_paths
     asteroid_names = tuple(
         name for name in requested_asteroids if name in configured_asteroids
     )
+    options = {
+        "house_system": house_system,
+        "zodiac": zodiac,
+        "ayanamsa": ayanamsa,
+        "lunar_nodes": lunar_nodes,
+        "asteroid_names": asteroid_names,
+        "include_speeds": bool(asteroid_names),
+        "skip_unavailable_asteroids": True,
+    }
 
     try:
-        if instant >= MODERN_UTC_START:
-            epoch = UTC_TIMESCALE.from_datetime(instant)
+        if historical is not None:
+            chart = engine.calculate_julian_date(
+                historical["julianDate"],
+                latitude,
+                longitude,
+                scale=historical["scale"],
+                fraction=historical["fraction"],
+                **options,
+            )
+        elif time_policy == "utc-to-tt":
             chart = engine.calculate_julian_date(
                 float(epoch.whole),
                 latitude,
                 longitude,
                 scale="tt",
                 fraction=float(epoch.tt_fraction),
-                house_system=house_system,
-                zodiac=zodiac,
-                ayanamsa=ayanamsa,
-                lunar_nodes=lunar_nodes,
-                asteroid_names=asteroid_names,
-                include_speeds=bool(asteroid_names),
-                skip_unavailable_asteroids=True,
+                **options,
             )
-            time_policy = "utc-to-tt"
         else:
-            # Before the modern leap-second scale, treat the resolved civil
-            # instant as UT1 and let the engine model the TT offset.
-            chart = engine.calculate(
-                instant,
-                latitude,
-                longitude,
-                house_system=house_system,
-                zodiac=zodiac,
-                ayanamsa=ayanamsa,
-                lunar_nodes=lunar_nodes,
-                asteroid_names=asteroid_names,
-                include_speeds=bool(asteroid_names),
-                skip_unavailable_asteroids=True,
-            )
-            time_policy = "civil-time-as-ut1"
+            assert instant is not None
+            chart = engine.calculate(instant, latitude, longitude, **options)
     except (
         KochUnavailable,
         PlacidusUnavailable,
@@ -275,15 +387,17 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
             "The selected house system is unavailable for this birth time and location. Choose another house system.",
         ) from exc
     except RuntimeError as exc:
-        if not isinstance(exc.__cause__, EphemerisRangeError):
+        if not isinstance(exc, KernelCoverageError) and not isinstance(
+            exc.__cause__, EphemerisRangeError
+        ):
             raise
         raise _invalid(
             "date_out_of_range",
-            "This birth date is outside the supported JPL DE440 ephemeris range.",
+            f"This birth date is outside the supported JPL {kernel_name} ephemeris range.",
         ) from exc
 
     result: dict[str, object] = {
-        "instant": _utc_string(instant),
+        **birth,
         "houseSystem": house_system,
         "zodiac": zodiac_mode,
         "longitudes": chart.planet_longitudes,
@@ -292,6 +406,8 @@ def calculate_chart(payload: dict[str, object], engine: Ephemeris) -> dict[str, 
         "midheaven": chart.midheaven,
         "moonFraction": chart.moon_fraction,
         "engineVersion": chart_ephemeris.__version__,
+        "kernel": kernel,
+        "deltaTModel": chart.delta_t_model,
         "deltaTSeconds": chart.delta_t_seconds,
         "timePolicy": time_policy,
     }
@@ -385,8 +501,14 @@ def calculate_asteroid_positions(
 class NatalServer(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, address: tuple[str, int], engine: Ephemeris):
+    def __init__(
+        self,
+        address: tuple[str, int],
+        engine: Ephemeris,
+        historical_engine: Ephemeris | None = None,
+    ):
         self.engine = engine
+        self.historical_engine = historical_engine
         self.chart_lock = Lock()
         super().__init__(address, NatalHandler)
 
@@ -461,7 +583,9 @@ class NatalHandler(BaseHTTPRequestHandler):
             elif self.path == "/chart":
                 payload = self._read_json()
                 with self.server.chart_lock:
-                    result = calculate_chart(payload, self.server.engine)
+                    result = calculate_chart(
+                        payload, self.server.engine, self.server.historical_engine
+                    )
             elif self.path == "/asteroid-positions":
                 payload = self._read_json()
                 with self.server.chart_lock:
@@ -519,7 +643,10 @@ def main() -> None:
     asteroid_paths = _asteroid_kernel_paths(
         os.environ.get("CHART_EPHEMERIS_ASTEROID_DIR")
     )
-    with Ephemeris(kernel, asteroid_kernels=asteroid_paths) as engine:
+    with ExitStack() as resources:
+        engine = resources.enter_context(
+            Ephemeris(kernel, asteroid_kernels=asteroid_paths)
+        )
         if engine.kernel_sha256 != DE440_SHA256:
             raise SystemExit("The JPL kernel does not match the pinned DE440 SHA-256.")
         for name, digest in engine.asteroid_kernel_sha256.items():
@@ -527,7 +654,17 @@ def main() -> None:
                 raise SystemExit(
                     f"The {name} kernel does not match the pinned JPL Horizons SHA-256."
                 )
-        with NatalServer((host, port), engine) as server:
+        historical_engine = None
+        if historical_kernel := os.environ.get("CHART_EPHEMERIS_HISTORICAL_KERNEL"):
+            try:
+                historical_engine = resources.enter_context(
+                    Ephemeris(historical_kernel, kernel_profile=DE441_PROFILE)
+                )
+            except (RuntimeError, ValueError) as exc:
+                raise SystemExit(
+                    "Set CHART_EPHEMERIS_HISTORICAL_KERNEL to the pinned historical DE441 BSP file."
+                ) from exc
+        with NatalServer((host, port), engine, historical_engine) as server:
             print(
                 f"Natal chart service listening on {host}:{server.server_port}",
                 flush=True,

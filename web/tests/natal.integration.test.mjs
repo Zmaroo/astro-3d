@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const origin = process.env.ASTRO_3D_TEST_URL ?? "http://127.0.0.1:3000";
+const requireHistorical = process.env.ASTRO_3D_TEST_REQUIRE_HISTORICAL === "1";
 const denver = { latitude: 39.74, longitude: -104.99 };
 const instant = "2000-01-15T19:00:00Z";
 
@@ -50,7 +51,9 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.16.0");
+    assert.equal(wholeSign.response.engineVersion, "0.20.0");
+    assert.equal(wholeSign.response.kernel.name, "DE440");
+    assert.equal(wholeSign.response.deltaTModel, "default");
     assert.equal(Object.hasOwn(wholeSign.response, "lunarNodes"), false);
     assert.equal(Object.hasOwn(wholeSign.response, "asteroids"), false);
     assert.equal(wholeSign.response.timePolicy, "utc-to-tt");
@@ -205,4 +208,88 @@ test("An unavailable polar house system returns an explicit error", async () => 
     const chart = await natalRequest("chart", { instant, latitude: 80, longitude: 0, houseSystem: "koch" });
     assert.equal(chart.status, 422);
     assert.equal(chart.response.code, "house_unavailable");
+});
+
+test("Historical calendars route BCE and pre-1550 charts through the pinned DE441 profile", async () => {
+    const input = {
+        latitude: 39,
+        longitude: 35,
+        houseSystem: "equal",
+        zodiac: "lahiri",
+        lunarNodes: "true",
+        asteroids: ["Chiron"],
+    };
+    const historical = { dateTime: "-0584-05-28T12:00", calendar: "julian", scale: "tt" };
+    const chart = await natalRequest("chart", { ...input, historical });
+    if (!requireHistorical && chart.response.code === "historical_kernel_unavailable") {
+        assert.equal(chart.status, 422);
+        return;
+    }
+
+    assert.equal(chart.status, 200);
+    const { response } = chart;
+    assert.equal(response.kernel.name, "DE441");
+    assert.equal(response.kernel.profile, "de441-historical");
+    assert.equal(response.kernel.sha256, "54a7dfad900c7d198c6a0fb4d6a93e91f14fec5f55b47e8da1fc042a8c0113be");
+    assert.equal(response.deltaTModel, "de441-adjusted");
+    assert.equal(response.timePolicy, "historical-tt");
+    assert.ok(Math.abs(response.historical.julianDate + response.historical.fraction - 1507900) < 1e-9);
+    assert.equal(response.historical.calendar, "julian");
+    assert.equal(response.historical.scale, "tt");
+    assert.equal(Object.hasOwn(response, "instant"), false);
+    assert.ok(response.longitudes.Pluto >= 0 && response.longitudes.Pluto < 360);
+    assert.equal(response.lunarNodes.model, "true");
+    assert.equal(response.houseCusps.length, 12);
+    assert.deepEqual(response.unavailableAsteroids, ["Chiron"]);
+
+    const ut1 = await natalRequest("chart", { ...input, historical: { ...historical, scale: "ut1" } });
+    assert.equal(ut1.status, 200);
+    assert.equal(ut1.response.timePolicy, "historical-ut1");
+    assert.notEqual(ut1.response.longitudes.Moon, response.longitudes.Moon);
+
+    const julian = await natalRequest("chart", {
+        ...input,
+        historical: { dateTime: "1500-07-01T12:34:56.123456", calendar: "julian", scale: "tt" },
+    });
+    const gregorian = await natalRequest("chart", {
+        ...input,
+        historical: { dateTime: "1500-07-11T12:34:56.123456", calendar: "gregorian", scale: "tt" },
+    });
+    assert.equal(julian.status, 200);
+    assert.equal(gregorian.status, 200);
+    assert.equal(julian.response.historical.julianDate, gregorian.response.historical.julianDate);
+    assert.equal(julian.response.historical.fraction, gregorian.response.historical.fraction);
+    assert.deepEqual(julian.response.longitudes, gregorian.response.longitudes);
+
+    const early = await natalRequest("chart", {
+        ...input,
+        historical: { dateTime: "-0800-01-01T12:00", calendar: "gregorian", scale: "tt" },
+    });
+    assert.equal(early.status, 422);
+    assert.equal(early.response.code, "date_out_of_range");
+});
+
+test("The DE441 to DE440 handoff preserves subsecond precision and validates historical dates", async () => {
+    const input = { ...denver, houseSystem: "equal" };
+    const atCutoff = { dateTime: "1550-01-01T00:00:00", calendar: "gregorian", scale: "tt" };
+    const at = await natalRequest("chart", { ...input, historical: atCutoff });
+    assert.equal(at.status, 200);
+    assert.equal(at.response.kernel.name, "DE440");
+    const before = await natalRequest("chart", {
+        ...input,
+        historical: { ...atCutoff, dateTime: "1549-12-31T23:59:59.999999" },
+    });
+    if (requireHistorical || before.response.code !== "historical_kernel_unavailable") {
+        assert.equal(before.status, 200);
+        assert.equal(before.response.kernel.name, "DE441");
+        assert.ok(Math.abs(before.response.longitudes.Moon - at.response.longitudes.Moon) < 0.001);
+    } else {
+        assert.equal(before.status, 422);
+    }
+    const invalid = await natalRequest("chart", {
+        ...input,
+        historical: { ...atCutoff, dateTime: "1500-02-29T12:00" },
+    });
+    assert.equal(invalid.status, 422);
+    assert.equal(invalid.response.code, "invalid_historical_time");
 });

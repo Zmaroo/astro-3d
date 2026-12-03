@@ -6,8 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
-    HOUSE_SYSTEMS, ZODIAC_MODES, isHouseSystem, isLunarNodeModel, isZodiacMode,
-    type BirthTimeChoice, type LunarNodeModel, type TimeOccurrence,
+    HOUSE_SYSTEMS, ZODIAC_MODES, isHistoricalCalendar, isHistoricalDateTime,
+    isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
 const inputClass = "w-full bg-black border border-neutral-700 rounded px-4 py-2 text-white focus:outline-none focus:border-purple-500";
@@ -24,6 +25,16 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const router = useRouter();
     const [date, setDate] = useState(params.get("date") ?? "");
     const [timeZone, setTimeZone] = useState(params.get("tz") ?? "");
+    const [isHistorical, setIsHistorical] = useState(params.has("historical"));
+    const [historicalDate, setHistoricalDate] = useState(params.get("historical") ?? "");
+    const requestedCalendar = params.get("calendar");
+    const [calendar, setCalendar] = useState<HistoricalCalendar>(
+        isHistoricalCalendar(requestedCalendar) ? requestedCalendar : "gregorian",
+    );
+    const requestedScale = params.get("scale");
+    const [scale, setScale] = useState<HistoricalScale>(
+        isHistoricalScale(requestedScale) ? requestedScale : "ut1",
+    );
     const [lat, setLat] = useState(params.get("lat") ?? "");
     const [lon, setLon] = useState(params.get("lon") ?? "");
     const requestedHouse = params.get("house") ?? "";
@@ -51,12 +62,36 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
         event.preventDefault();
         const latitude = Number(lat);
         const longitude = Number(lon);
-        const birthplaceZone = timeZone.trim();
         if (lat.trim() === "" || lon.trim() === "" || !Number.isFinite(latitude)
             || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
             setError("Enter a latitude from −90 to 90 and a longitude from −180 to 180.");
             return;
         }
+
+        function openChart(timeInput: Record<string, string>) {
+            const query = new URLSearchParams({
+                ...timeInput,
+                lat: String(latitude),
+                lon: String(longitude),
+                house,
+                zodiac,
+            });
+            if (nodes) query.set("nodes", nodes);
+            router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
+        }
+
+        if (isHistorical) {
+            const dateTime = historicalDate.trim();
+            if (!isHistoricalDateTime(dateTime)) {
+                setError("Enter a historical date and time in the format shown.");
+                return;
+            }
+            setError("");
+            openChart({ historical: dateTime, calendar, scale });
+            return;
+        }
+
+        const birthplaceZone = timeZone.trim();
         if (birthplaceZone === "") {
             setError("Enter the time zone at the birthplace.");
             return;
@@ -94,16 +129,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 throw new Error("The chart service did not return a birth instant.");
             }
 
-            const query = new URLSearchParams({
-                instant: result.instant,
-                tz: birthplaceZone,
-                lat: String(latitude),
-                lon: String(longitude),
-                house,
-                zodiac,
-            });
-            if (nodes) query.set("nodes", nodes);
-            router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
+            openChart({ instant: result.instant, tz: birthplaceZone });
         } catch {
             setError("Could not reach the chart service. Try again in a moment.");
         } finally {
@@ -115,72 +141,150 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
         <form onSubmit={handleSubmit} aria-busy={loading}>
             <fieldset className="space-y-6" disabled={loading}>
                 <div>
-                    <label htmlFor="birth-date" className={labelClass}>Birth date and time</label>
-                    <input
-                        id="birth-date"
-                        name="date"
-                        type="datetime-local"
-                        step="1"
-                        required
-                        value={date}
+                    <label htmlFor="birth-time-input" className={labelClass}>Time input</label>
+                    <select
+                        id="birth-time-input"
+                        value={isHistorical ? "historical" : "birthplace"}
                         onChange={(event) => {
-                            setDate(event.target.value);
+                            setIsHistorical(event.target.value === "historical");
                             clearTimeResolution();
                         }}
                         className={inputClass}
-                    />
+                    >
+                        <option value="birthplace">Local birth time</option>
+                        <option value="historical">Historical date</option>
+                    </select>
                 </div>
 
-                <div>
-                    <label htmlFor="birth-time-zone" className={labelClass}>Birthplace time zone</label>
-                    <input
-                        id="birth-time-zone"
-                        name="timeZone"
-                        list="birth-time-zones"
-                        placeholder="America/Denver"
-                        aria-describedby="birth-time-zone-help"
-                        autoComplete="off"
-                        spellCheck={false}
-                        required
-                        value={timeZone}
-                        onFocus={() => {
-                            if (timeZones.length === 1 && typeof Intl.supportedValuesOf === "function") {
-                                setTimeZones(["UTC", ...Intl.supportedValuesOf("timeZone")]);
-                            }
-                        }}
-                        onChange={(event) => {
-                            setTimeZone(event.target.value);
-                            clearTimeResolution();
-                        }}
-                        className={inputClass}
-                    />
-                    <datalist id="birth-time-zones">
-                        {timeZones.map((zone) => <option key={zone} value={zone} />)}
-                    </datalist>
-                    <p id="birth-time-zone-help" className="mt-2 text-sm text-neutral-400">
-                        Enter the local time and time zone at the birthplace.
-                    </p>
-                </div>
-
-                {choices.length > 0 && (
-                    <fieldset className="rounded border border-purple-400/40 p-4">
-                        <legend className="px-1 text-sm font-bold text-purple-200">This local time occurred twice</legend>
-                        <div className="space-y-3">
-                            {choices.map((choice) => (
-                                <label key={choice.occurrence} className="flex items-center gap-2 text-sm">
-                                    <input
-                                        type="radio"
-                                        name="occurrence"
-                                        value={choice.occurrence}
-                                        checked={occurrence === choice.occurrence}
-                                        onChange={() => setOccurrence(choice.occurrence)}
-                                        required
-                                    />
-                                    {choice.occurrence === "earlier" ? "Earlier" : "Later"} occurrence ({choice.offset})
-                                </label>
-                            ))}
+                {isHistorical ? (
+                    <>
+                        <div>
+                            <label htmlFor="historical-date" className={labelClass}>Historical date and time</label>
+                            <input
+                                id="historical-date"
+                                name="historical"
+                                type="text"
+                                placeholder="1500-07-01T12:00"
+                                aria-describedby="historical-date-help"
+                                autoComplete="off"
+                                spellCheck={false}
+                                required
+                                value={historicalDate}
+                                onChange={(event) => {
+                                    setHistoricalDate(event.target.value);
+                                    setError("");
+                                }}
+                                className={inputClass}
+                            />
+                            <p id="historical-date-help" className="mt-2 text-sm text-neutral-400">
+                                Use YYYY-MM-DDTHH:mm. Year 0000 is 1 BCE and -0584 is 585 BCE.
+                                With DE441 configured, coverage begins in 702 BCE.
+                            </p>
                         </div>
-                    </fieldset>
+                        <div className="grid gap-4">
+                            <div>
+                                <label htmlFor="historical-calendar" className={labelClass}>Calendar</label>
+                                <select
+                                    id="historical-calendar"
+                                    name="calendar"
+                                    value={calendar}
+                                    onChange={(event) => {
+                                        if (isHistoricalCalendar(event.target.value)) setCalendar(event.target.value);
+                                    }}
+                                    className={inputClass}
+                                >
+                                    <option value="gregorian">Proleptic Gregorian</option>
+                                    <option value="julian">Julian</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label htmlFor="historical-scale" className={labelClass}>Recorded time scale</label>
+                                <select
+                                    id="historical-scale"
+                                    name="scale"
+                                    value={scale}
+                                    onChange={(event) => {
+                                        if (isHistoricalScale(event.target.value)) setScale(event.target.value);
+                                    }}
+                                    className={inputClass}
+                                >
+                                    <option value="ut1">UT1 (Earth rotation)</option>
+                                    <option value="tt">TT (Terrestrial Time)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        <div>
+                            <label htmlFor="birth-date" className={labelClass}>Birth date and time</label>
+                            <input
+                                id="birth-date"
+                                name="date"
+                                type="datetime-local"
+                                step="1"
+                                required
+                                value={date}
+                                onChange={(event) => {
+                                    setDate(event.target.value);
+                                    clearTimeResolution();
+                                }}
+                                className={inputClass}
+                            />
+                        </div>
+
+                        <div>
+                            <label htmlFor="birth-time-zone" className={labelClass}>Birthplace time zone</label>
+                            <input
+                                id="birth-time-zone"
+                                name="timeZone"
+                                list="birth-time-zones"
+                                placeholder="America/Denver"
+                                aria-describedby="birth-time-zone-help"
+                                autoComplete="off"
+                                spellCheck={false}
+                                required
+                                value={timeZone}
+                                onFocus={() => {
+                                    if (timeZones.length === 1 && typeof Intl.supportedValuesOf === "function") {
+                                        setTimeZones(["UTC", ...Intl.supportedValuesOf("timeZone")]);
+                                    }
+                                }}
+                                onChange={(event) => {
+                                    setTimeZone(event.target.value);
+                                    clearTimeResolution();
+                                }}
+                                className={inputClass}
+                            />
+                            <datalist id="birth-time-zones">
+                                {timeZones.map((zone) => <option key={zone} value={zone} />)}
+                            </datalist>
+                            <p id="birth-time-zone-help" className="mt-2 text-sm text-neutral-400">
+                                Enter the local time and time zone at the birthplace.
+                            </p>
+                        </div>
+
+                        {choices.length > 0 && (
+                            <fieldset className="rounded border border-purple-400/40 p-4">
+                                <legend className="px-1 text-sm font-bold text-purple-200">This local time occurred twice</legend>
+                                <div className="space-y-3">
+                                    {choices.map((choice) => (
+                                        <label key={choice.occurrence} className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="radio"
+                                                name="occurrence"
+                                                value={choice.occurrence}
+                                                checked={occurrence === choice.occurrence}
+                                                onChange={() => setOccurrence(choice.occurrence)}
+                                                required
+                                            />
+                                            {choice.occurrence === "earlier" ? "Earlier" : "Later"} occurrence ({choice.offset})
+                                        </label>
+                                    ))}
+                                </div>
+                            </fieldset>
+                        )}
+                    </>
                 )}
 
                 <div className="grid grid-cols-2 gap-4">
@@ -303,7 +407,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
                 <button
                     type="submit"
-                    disabled={choices.length > 0 && occurrence === undefined}
+                    disabled={!isHistorical && choices.length > 0 && occurrence === undefined}
                     className="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded font-bold uppercase tracking-wider hover:opacity-90 disabled:opacity-50 transition-opacity"
                 >
                     {loading ? "Resolving birth time…" : "Generate Chart"}
