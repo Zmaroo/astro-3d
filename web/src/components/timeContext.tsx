@@ -5,6 +5,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from "r
 interface TimeContextType {
     simDate: Date;
     setSimDate: (d: Date) => void;
+    seekRevision: number;
     speed: number;
     setSpeed: (s: number) => void;
     isPaused: boolean;
@@ -15,6 +16,7 @@ const TimeContext = createContext<TimeContextType | null>(null);
 
 export function TimeProvider({ children }: { children: React.ReactNode }) {
     const [simDate, setSimDateState] = useState(new Date());
+    const [seekRevision, setSeekRevision] = useState(0);
     const [speed, setSpeed] = useState(1); // 1 sec real = 1 sec sim
     const [isPaused, setIsPaused] = useState(false);
 
@@ -26,6 +28,7 @@ export function TimeProvider({ children }: { children: React.ReactNode }) {
     // Custom setter to keep ref in sync when manually changed
     const setSimDate = (d: Date) => {
         setSimDateState(d);
+        setSeekRevision((revision) => revision + 1);
         simTimeRef.current = d.getTime();
     };
 
@@ -72,7 +75,7 @@ export function TimeProvider({ children }: { children: React.ReactNode }) {
     }, [isPaused, speed]);
 
     return (
-        <TimeContext.Provider value={{ simDate, setSimDate, speed, setSpeed, isPaused, setIsPaused }}>
+        <TimeContext.Provider value={{ simDate, setSimDate, seekRevision, speed, setSpeed, isPaused, setIsPaused }}>
             {children}
         </TimeContext.Provider>
     );
