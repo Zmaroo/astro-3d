@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
-    HOUSE_SYSTEMS, ZODIAC_MODES, isHistoricalCalendar, isHistoricalDateTime,
+    ECLIPTIC_FRAMES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime,
     isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
@@ -35,6 +35,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [scale, setScale] = useState<HistoricalScale>(
         isHistoricalScale(requestedScale) ? requestedScale : "ut1",
     );
+    const requestedFrame = params.get("frame");
+    const [eclipticFrame, setEclipticFrame] = useState(isEclipticFrame(requestedFrame) ? requestedFrame : "standard");
     const [lat, setLat] = useState(params.get("lat") ?? "");
     const [lon, setLon] = useState(params.get("lon") ?? "");
     const requestedHouse = params.get("house") ?? "";
@@ -77,6 +79,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 zodiac,
             });
             if (nodes) query.set("nodes", nodes);
+            if (isHistorical && eclipticFrame !== "standard") query.set("frame", eclipticFrame);
             router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
         }
 
@@ -211,6 +214,25 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                     <option value="ut1">UT1 (Earth rotation)</option>
                                     <option value="tt">TT (Terrestrial Time)</option>
                                 </select>
+                            </div>
+                            <div>
+                                <label htmlFor="historical-frame" className={labelClass}>Ecliptic frame</label>
+                                <select
+                                    id="historical-frame"
+                                    name="frame"
+                                    value={eclipticFrame}
+                                    aria-describedby="historical-frame-help"
+                                    onChange={(event) => {
+                                        if (isEclipticFrame(event.target.value)) setEclipticFrame(event.target.value);
+                                    }}
+                                    className={inputClass}
+                                >
+                                    {ECLIPTIC_FRAMES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                                </select>
+                                <p id="historical-frame-help" className="mt-2 text-sm text-neutral-400">
+                                    Vondrák models how the equinox and ecliptic change over thousands of years.
+                                    Positions close to a sign or house boundary may change placement.
+                                </p>
                             </div>
                         </div>
                     </>

@@ -58,6 +58,17 @@ export interface NatalApiError {
 export type HistoricalCalendar = "gregorian" | "julian";
 export type HistoricalScale = "ut1" | "tt";
 
+export const ECLIPTIC_FRAMES = [
+    { id: "standard", label: "Standard" },
+    { id: "vondrak", label: "Vondrák long-term" },
+] as const;
+
+export type EclipticFrame = typeof ECLIPTIC_FRAMES[number]["id"];
+
+export function isEclipticFrame(value: unknown): value is EclipticFrame {
+    return ECLIPTIC_FRAMES.some(({ id }) => id === value);
+}
+
 export function isHistoricalCalendar(value: unknown): value is HistoricalCalendar {
     return value === "gregorian" || value === "julian";
 }
@@ -86,6 +97,7 @@ interface HistoricalEpoch extends HistoricalTime {
 interface NatalChartFields {
     houseSystem: HouseSystem;
     zodiac: ZodiacMode;
+    eclipticFrame: EclipticFrame;
     longitudes: Record<PlanetName | "Pluto", number>;
     houseCusps: number[];
     ascendant: number;

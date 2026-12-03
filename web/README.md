@@ -22,11 +22,11 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.20 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.20 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.20.0)
+From `web`, install the private Chart Ephemeris v0.24 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.24 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.24.0)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install /path/to/chart_ephemeris-0.20.0-py3-none-any.whl
+.venv/bin/python -m pip install /path/to/chart_ephemeris-0.24.0-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -50,6 +50,8 @@ CHART_EPHEMERIS_HISTORICAL_KERNEL=/path/to/naif-de441-historical.bsp \
 
 Choose the historical date option for an explicitly recorded calendar and time scale. Enter the date and time as `1500-07-01T12:00` or use astronomical year numbering for BCE records. Enter `0000` for 1 BCE and `-0584` for 585 BCE. Choose Julian or proleptic Gregorian as recorded, and UT1 for Universal Time or TT for Terrestrial Time. Shared links preserve the historical date, calendar, and time scale. The chart result shows the selected kernel and applied ΔT. [Historical Earth-rotation estimates](https://ssd.jpl.nasa.gov/horizons/manual.html#long_term)
 
+Select **Vondrák long-term** under **Ecliptic frame** to use the optional long-term equinox and ecliptic model. The chosen frame is displayed on the result and retained in shared links and house-system alternatives. Standard remains the default for existing links. Vondrák links carry `frame=vondrak`, and the natal API accepts and returns `eclipticFrame` as `"standard"` or `"vondrak"`. [Engine frame and Swiss benchmarks](https://github.com/Zmaroo/chart-ephemeris/blob/8824d0d3967c1109cf2ab4e005a005d507dc2706/ephemeris-provenance/README.md#opt-in-vondrák-ecliptic-frame)
+
 Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 profile and uses DE440 from that boundary forward. Explicit historical dates and resolved pre-1972 civil times use the same `de441-adjusted` clock with either kernel. For UT1 inputs, the service uses that clock to compute the TT used for kernel selection. The switch corresponds to approximately December 31, 1549 at 23:56:41.978508 UT1 in the proleptic Gregorian calendar. Modern UTC inputs use the standard clock. [1550 benchmark and provenance](https://github.com/Zmaroo/chart-ephemeris/blob/54902b4a6b21bfae5a14f64e7c2ff2d4f34024d0/ephemeris-provenance/README.md#shared-clock-at-the-1550-handoff)
 
 The earliest supported epoch is JD 1465026.5 TDB, January 2, 702 BCE in the proleptic Gregorian calendar. Small bodies requested outside their kernel coverage appear as unavailable. The animated overlay uses DE440 and the modern asteroid kernels.
@@ -61,7 +63,7 @@ The natal endpoint accepts an explicit `historical` object with `dateTime`, `cal
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.20.0-py3-none-any.whl[asteroids]"
+.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.24.0-py3-none-any.whl[asteroids]"
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server

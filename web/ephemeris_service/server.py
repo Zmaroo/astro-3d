@@ -11,7 +11,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from typing import Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import chart_ephemeris
@@ -35,7 +35,10 @@ from skyfield.constants import DAY_S
 from skyfield.errors import EphemerisRangeError
 from skyfield.timelib import julian_day
 
-ENGINE_VERSION = "0.20.0"
+if TYPE_CHECKING:
+    from chart_ephemeris import EclipticFrame
+
+ENGINE_VERSION = "0.24.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
@@ -325,6 +328,12 @@ def calculate_chart(
     zodiac: Zodiac = "tropical" if zodiac_mode == "tropical" else "sidereal"
     ayanamsa = None if zodiac == "tropical" else cast(Ayanamsa, zodiac_mode)
 
+    raw_frame = payload.get("eclipticFrame", "standard")
+    if raw_frame not in ("standard", "vondrak"):
+        raise _invalid(
+            "invalid_ecliptic_frame", "Choose the Standard or Vondrák ecliptic frame."
+        )
+    ecliptic_frame = cast("EclipticFrame", raw_frame)
     raw_nodes = payload.get("lunarNodes")
     if "lunarNodes" in payload and raw_nodes not in ("mean", "true"):
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
@@ -368,6 +377,7 @@ def calculate_chart(
             scale=scale,
             fraction=fraction,
             delta_t_model=delta_t_model,
+            ecliptic_frame=ecliptic_frame,
             **options,
         )
     except (
@@ -396,6 +406,7 @@ def calculate_chart(
         **birth,
         "houseSystem": house_system,
         "zodiac": zodiac_mode,
+        "eclipticFrame": chart.ecliptic_frame,
         "longitudes": chart.planet_longitudes,
         "houseCusps": chart.house_cusps,
         "ascendant": chart.ascendant,
