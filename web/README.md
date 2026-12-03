@@ -22,11 +22,11 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.24 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.24 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.24.0)
+From `web`, install the private Chart Ephemeris v0.25.1 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.25.1 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.25.1)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install /path/to/chart_ephemeris-0.24.0-py3-none-any.whl
+.venv/bin/python -m pip install /path/to/chart_ephemeris-0.25.1-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -60,12 +60,18 @@ Astro-3D routes epochs before January 1, 1550 at 00:00 TT to the verified DE441 
 
 The natal endpoint accepts an explicit `historical` object with `dateTime`, `calendar` (`"gregorian"` or `"julian"`), and `scale` (`"ut1"` or `"tt"`) in place of `instant`. With historical input, it accepts `deltaTModel` as `"de441-adjusted"` or `"ancient-compatibility"`. The response includes the applied model and ΔT, kernel fingerprint, and two-part Julian date. Set `ASTRO_3D_TEST_REQUIRE_HISTORICAL=1` to require a configured DE441 profile during `npm test`, or `ASTRO_3D_TEST_REQUIRE_EXTENDED_HISTORICAL=1` to require the 2000 BCE profile.
 
+## Animated Sun and Moon
+
+The scene uses DE440 for the animated Sun, Moon, and sunlight when the local service covers the simulation time. `POST /api/natal/scene-positions` accepts a UTC `start`, an integer `stepMinutes` from 1 to 1440, and a `count` from 2 to 256. Each returned position is a simultaneous Earth-centered vector in the standard true ecliptic and equinox of date, in AU. The renderer maps `[x, y, z]` to `[x, z, −y]`. The Sun mesh and directional light share one vector.
+
+The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. Both bodies use the browser calculation during startup, outside kernel coverage, or when the service cannot supply the current time. The orbit trails and live position panel continue to use their existing browser calculations. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
+
 ## Asteroids
 
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.24.0-py3-none-any.whl[asteroids]"
+.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.25.1-py3-none-any.whl[asteroids]"
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server
@@ -79,7 +85,7 @@ The animation samples `POST /api/natal/asteroid-positions` with a UTC `start`, w
 
 Use the **Asteroids** control in the animated scene to enable the four moving bodies. Choose a name to inspect its portrait. The [asteroid source ledger](ASTEROID_ASSETS.md) records the model credits, rendering steps, and kernel inputs.
 
-With both services running, `npm test` exercises the natal routes, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
+With both services running, `npm test` exercises the natal routes, scene batches and interpolation, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
 
 ## Learn More
 

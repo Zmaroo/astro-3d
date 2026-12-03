@@ -56,7 +56,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.24.0");
+    assert.equal(wholeSign.response.engineVersion, "0.25.1");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.kernel.name, "DE440");
     assert.equal(wholeSign.response.deltaTModel, "default");
@@ -159,6 +159,29 @@ test("Asteroid batches and optional natal points agree on configured bodies", as
     assert.deepEqual(earlier.response.asteroids, {});
     assert.deepEqual(earlier.response.unavailableAsteroids, selected);
     assert.equal(Object.keys(earlier.response.longitudes).length, 10);
+});
+
+test("Scene endpoint returns geometric Sun and Moon samples", async () => {
+    const input = { start: instant, stepMinutes: 30, count: 241 };
+    const batch = await natalRequest("scene-positions", input);
+    assert.equal(batch.status, 200);
+    const { positions, ...window } = batch.response;
+    assert.deepEqual(window, input);
+    assert.deepEqual(Object.keys(positions).sort(), ["Moon", "Sun"]);
+    for (const samples of Object.values(positions)) {
+        assert.equal(samples.length, input.count);
+        for (const sample of samples) {
+            assert.equal(sample.length, 3);
+            assert.ok(sample.every(Number.isFinite));
+        }
+        assert.notDeepEqual(samples[0], samples[1]);
+    }
+
+    const unsupported = await natalRequest("scene-positions", {
+        ...input, start: "1000-01-01T00:00:00Z",
+    });
+    assert.equal(unsupported.status, 422);
+    assert.equal(unsupported.response.code, "date_out_of_range");
 });
 
 test("Chiron is an optional natal point", async () => {

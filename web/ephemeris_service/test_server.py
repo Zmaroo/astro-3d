@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from itertools import product
-from math import atan2, degrees, isfinite
+from math import atan2, cos, degrees, isfinite, radians, sin
 from pathlib import Path
 from threading import Thread
 from typing import ClassVar
@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
+from chart_ephemeris.timescale import time_from_ut1
 
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
@@ -183,7 +184,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.24.0")
+        self.assertEqual(chart["engineVersion"], "0.25.1")
         self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
         self.assertEqual(chart["deltaTModel"], "default")
@@ -412,6 +413,68 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("asteroid-positions", {**payload, **invalid})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], "invalid_asteroid_batch")
+
+    def test_scene_batch_matches_geometric_ecliptic_coordinates(self):
+        for start in ("1960-07-01T21:00:00Z", "2026-12-03T12:00:00Z"):
+            with self.subTest(start=start):
+                payload = {"start": start, "stepMinutes": 30, "count": 3}
+                status, batch = self._post("scene-positions", payload)
+                self.assertEqual(status, HTTPStatus.OK)
+                positions = batch.pop("positions")
+                self.assertEqual(batch, payload)
+                self.assertEqual(set(positions), {"Moon", "Sun"})
+                for samples in positions.values():
+                    self.assertEqual(len(samples), 3)
+
+                for index in range(3):
+                    instant = datetime.fromisoformat(start) + timedelta(minutes=30 * index)
+                    epoch = (
+                        time_from_ut1(instant)
+                        if instant.year < 1972
+                        else UTC_TIMESCALE.from_datetime(instant)
+                    )
+                    chart = self.engine.calculate_julian_date(
+                        float(epoch.whole),
+                        0,
+                        0,
+                        scale="tt",
+                        fraction=float(epoch.tt_fraction),
+                        position_mode="geometric",
+                        include_positions=True,
+                    )
+                    for name, samples in positions.items():
+                        body = chart.planet_positions[name]
+                        lon = radians(body.ecliptic_longitude_degrees)
+                        lat = radians(body.ecliptic_latitude_degrees)
+                        radius = body.distance_au
+                        expected = (
+                            radius * cos(lat) * cos(lon),
+                            radius * cos(lat) * sin(lon),
+                            radius * sin(lat),
+                        )
+                        for actual, reference in zip(samples[index], expected, strict=True):
+                            self.assertAlmostEqual(actual, reference, places=12)
+
+    def test_scene_batch_limit_and_coverage_errors(self):
+        payload = {"start": "2026-12-03T12:00:00Z", "stepMinutes": 30, "count": 241}
+        status, batch = self._post("scene-positions", payload)
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(len(batch["positions"]["Moon"]), 241)
+
+        for invalid, code in (
+            ({"start": "2026-12-03T12:00:00"}, "invalid_scene_batch"),
+            ({"start": "9999-12-31T23:00:00Z"}, "invalid_scene_batch"),
+            ({"stepMinutes": True}, "invalid_scene_batch"),
+            ({"stepMinutes": 0}, "invalid_scene_batch"),
+            ({"stepMinutes": 1441}, "invalid_scene_batch"),
+            ({"count": 1}, "invalid_scene_batch"),
+            ({"count": 257}, "invalid_scene_batch"),
+            ({"start": "1000-01-01T00:00:00Z"}, "date_out_of_range"),
+        ):
+            with self.subTest(payload=invalid):
+                status, error = self._post("scene-positions", {**payload, **invalid})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], code)
 
 
 @skipUnless(

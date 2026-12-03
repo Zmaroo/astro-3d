@@ -30,15 +30,18 @@ from chart_ephemeris.timescale import (
     time_from_julian_date,
     time_from_ut1,
 )
+from numpy import array
 from skyfield.api import load
 from skyfield.constants import DAY_S
 from skyfield.errors import EphemerisRangeError
+from skyfield.framelib import ecliptic_frame
+from skyfield.functions import mxv
 from skyfield.timelib import julian_day
 
 if TYPE_CHECKING:
     from chart_ephemeris import EclipticFrame
 
-ENGINE_VERSION = "0.24.0"
+ENGINE_VERSION = "0.25.1"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
@@ -64,6 +67,7 @@ HOUSE_SYSTEMS = (
     "campanus",
 )
 ZODIAC_MODES = ("tropical", "lahiri", "fagan-bradley")
+SCENE_BODIES = ("Moon", "Sun")
 UTC_TIMESCALE = load.timescale(builtin=True)
 MODERN_UTC_START = datetime(1972, 1, 1, tzinfo=UTC)
 LOCAL_TIME = re.compile(
@@ -453,7 +457,12 @@ def calculate_chart(
 
 
 def _batch_integer(
-    payload: dict[str, object], key: str, minimum: int, maximum: int
+    payload: dict[str, object],
+    key: str,
+    minimum: int,
+    maximum: int,
+    *,
+    error_code: str = "invalid_asteroid_batch",
 ) -> int:
     value = payload.get(key)
     if (
@@ -462,7 +471,7 @@ def _batch_integer(
         or not minimum <= value <= maximum
     ):
         raise _invalid(
-            "invalid_asteroid_batch", f"{key} must be an integer from {minimum} to {maximum}."
+            error_code, f"{key} must be an integer from {minimum} to {maximum}."
         )
     return value
 
@@ -513,6 +522,56 @@ def calculate_asteroid_positions(
     return {
         "start": _utc_string(start),
         "stepHours": step_hours,
+        "count": count,
+        "positions": positions,
+    }
+
+
+def calculate_scene_positions(
+    payload: dict[str, object], engine: Ephemeris
+) -> dict[str, object]:
+    raw_start = payload.get("start")
+    error_code = "invalid_scene_batch"
+    if not isinstance(raw_start, str) or not UTC_TIME.fullmatch(raw_start):
+        raise _invalid(error_code, "A UTC start instant is required.")
+    step_minutes = _batch_integer(payload, "stepMinutes", 1, 1440, error_code=error_code)
+    count = _batch_integer(payload, "count", 2, 256, error_code=error_code)
+    try:
+        start = datetime.fromisoformat(raw_start)
+        instants = [
+            start + timedelta(minutes=index * step_minutes) for index in range(count)
+        ]
+    except (ValueError, OverflowError) as exc:
+        raise _invalid(
+            error_code, "The requested instants must be valid UTC dates."
+        ) from exc
+
+    tt = [_scene_tt_parts(instant) for instant in instants]
+    try:
+        states = engine.geometric_states_tt(tt, bodies=SCENE_BODIES)
+    except RuntimeError as exc:
+        if not isinstance(exc, KernelCoverageError) and not isinstance(
+            exc.__cause__, EphemerisRangeError
+        ):
+            raise
+        raise _invalid(
+            "date_out_of_range",
+            "An animation sample is outside the supported JPL DE440 ephemeris range.",
+        ) from exc
+
+    # Rotate the ICRS vectors as a batch into the same ecliptic axes as the
+    # asteroid overlay. Time is already on TT and the scene uses Standard.
+    whole, fraction = zip(*tt, strict=True)
+    rotation = ecliptic_frame.rotation_at(UTC_TIMESCALE.tt_jd(whole, fraction))
+    positions = {
+        name: mxv(
+            rotation, array([sample.icrs_xyz_au for sample in samples]).T
+        ).T.tolist()
+        for name, samples in states.items()
+    }
+    return {
+        "start": _utc_string(start),
+        "stepMinutes": step_minutes,
         "count": count,
         "positions": positions,
     }
@@ -610,6 +669,10 @@ class NatalHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with self.server.chart_lock:
                     result = calculate_asteroid_positions(payload, self.server.engine)
+            elif self.path == "/scene-positions":
+                payload = self._read_json()
+                with self.server.chart_lock:
+                    result = calculate_scene_positions(payload, self.server.engine)
             else:
                 raise RequestError(
                     HTTPStatus.NOT_FOUND,
