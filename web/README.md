@@ -22,13 +22,13 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.29.0 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/7de726eb02f3137674ab4827972a8cf2d73582fd)
+From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.29.1 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/b750f418acca358bf6558ea2fffcf90f069b7f9a)
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip wheel --no-deps --wheel-dir .venv/wheels \
-  'git+https://github.com/Zmaroo/chart-ephemeris.git@7de726eb02f3137674ab4827972a8cf2d73582fd'
-.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.29.0-py3-none-any.whl
+  'git+https://github.com/Zmaroo/chart-ephemeris.git@b750f418acca358bf6558ea2fffcf90f069b7f9a'
+.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.29.1-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -88,7 +88,7 @@ The natal API reads selections from `fixedStars` and returns `fixedStarLongitude
 
 ## Optional calculated points
 
-Select the **Mean**, **True**, or **Interpolated Black Moon Lilith** options under **Calculated points** on the birth chart form. True uses the Moon's instantaneous orbital ellipse. Interpolated follows a continuous fit to the physical apogee passages in JPL DE440. Each selected point gets its own sign, degree, house, and aspects. Selections carry over to shared charts and historical timing alternatives. [Engine conventions and benchmarks](https://github.com/Zmaroo/chart-ephemeris/blob/7de726eb02f3137674ab4827972a8cf2d73582fd/ephemeris-provenance/README.md#true-and-interpolated-black-moon-lilith)
+Select the **Mean**, **True**, or **Interpolated Black Moon Lilith** options under **Calculated points** on the birth chart form. True uses the Moon's instantaneous orbital ellipse. Interpolated follows a continuous fit to the physical JPL lunar apogee passages. Its annual longitude terms account for Earth's changing orbital eccentricity in ancient charts. Each selected point gets its own sign, degree, house, and aspects. Selections carry over to shared charts and historical timing alternatives. [Engine conventions and benchmarks](https://github.com/Zmaroo/chart-ephemeris/blob/b750f418acca358bf6558ea2fffcf90f069b7f9a/ephemeris-provenance/README.md#ancient-interpolated-lilith)
 
 Vertex and Part of Fortune are also available. Fortune shows whether the engine used the day or night formula. When the geometry leaves the Vertex undefined, the chart shows it as unavailable.
 
@@ -99,7 +99,7 @@ The natal API accepts `derivedPoints` with any of `mean-black-moon-lilith`, `tru
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install '.venv/wheels/chart_ephemeris-0.29.0-py3-none-any.whl[asteroids]'
+.venv/bin/python -m pip install '.venv/wheels/chart_ephemeris-0.29.1-py3-none-any.whl[asteroids]'
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server

@@ -67,7 +67,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.29.0");
+    assert.equal(wholeSign.response.engineVersion, "0.29.1");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.positionMode, "apparent");
     assert.equal(wholeSign.response.observer, "geocentric");
@@ -131,6 +131,29 @@ test("Natal charts opt into each Lilith variant as a separate geocentric point",
     assert.ok(Number.isFinite(longitudes[trueLilith]));
     assert.ok(Number.isFinite(longitudes[interpolatedLilith]));
     assert.notEqual(longitudes[trueLilith], longitudes[interpolatedLilith]);
+});
+
+test("An ancient TT chart uses the eccentricity-corrected interpolated Lilith", async () => {
+    const requestedPoint = "interpolated-black-moon-lilith";
+    const chart = await natalRequest("chart", {
+        historical: { dateTime: "-1999-08-31T23:41:37.776487", calendar: "gregorian", scale: "tt" },
+        latitude: 32.54,
+        longitude: 44.42,
+        houseSystem: "alcabitius",
+        derivedPoints: [requestedPoint],
+    });
+    if (!requireExtended && ["date_out_of_range", "historical_kernel_unavailable"].includes(chart.response.code)) {
+        assert.equal(chart.status, 422);
+        return;
+    }
+    assert.equal(chart.status, 200, JSON.stringify(chart.response));
+    assert.equal(chart.response.kernel.profile, "de441-2000-bce");
+    const longitude = chart.response.derivedPointLongitudes[requestedPoint];
+    // DE441's physical apogee longitude at this matched TT is 274.3174915°.
+    assert.ok(Math.abs(longitude - 274.3174915) < 0.025);
+    const [alternative] = chart.response.timingSensitivity.alternatives;
+    assert.equal(alternative.status, "calculated");
+    assert.equal(alternative.derivedPointLongitudes[requestedPoint], longitude);
 });
 
 test("The added house systems calculate distinct cusps for the same natal chart", async () => {
