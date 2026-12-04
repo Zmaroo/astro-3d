@@ -19,13 +19,22 @@ const [time, asteroids, fixedStars, derivedPoints] = await Promise.all(
     ["time", "asteroids", "fixedStars", "derivedPoints"].map(name => compile(name)),
 );
 const ephemeris = await compile("ephemeris", { "./time": time, three: import.meta.resolve("three") });
-const { chartFromPositions } = await import(await compile("astrology", {
+const astrology = await compile("astrology", {
     "./time": time, "./asteroids": asteroids, "./fixedStars": fixedStars,
     "./derivedPoints": derivedPoints, "./ephemeris": ephemeris,
-}));
-const { appendNatalPoints } = await import(await compile("natalChart", { "./asteroids": asteroids }));
+});
+const { chartFromPositions } = await import(astrology);
+const natalChart = await compile("natalChart", { "./asteroids": asteroids });
+const { appendNatalPoints } = await import(natalChart);
 const { selectedFixedStarNames } = await import(fixedStars);
 const { selectedDerivedPoints } = await import(derivedPoints);
+const natalChartLink = await compile("natalChartLink", {
+    "./asteroids": asteroids, "./derivedPoints": derivedPoints, "./fixedStars": fixedStars, "./natalChart": natalChart,
+});
+const { chartResultLink, houseComparisonLink, natalChartRequest, readNatalChartLink } = await import(natalChartLink);
+const { loadHouseComparison } = await import(await compile("houseComparison", {
+    "./astrology": astrology, "./natalChart": natalChart, "./natalChartLink": natalChartLink,
+}));
 
 const longitudes = {
     Sun: 359, Moon: 161, Mercury: 10, Venus: 52, Mars: 72, Jupiter: 101,
@@ -107,4 +116,61 @@ test("Calculated point links preserve known IDs without duplicates", () => {
     assert.deepEqual(query.getAll("derivedPoint"), selected);
     assert.deepEqual(selectedDerivedPoints(query), selected);
     assert.deepEqual(selectedDerivedPoints(new URLSearchParams()), []);
+});
+
+test("A comparison keeps the exact historical settings and selected points when returning to the chart", () => {
+    const query = new URLSearchParams({
+        historical: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent", deltaT: "ancient-compatibility",
+        lat: "39", lon: "30", zodiac: "lahiri", frame: "vondrak", house: "placidus", nodes: "true",
+        fixedStar: "Regulus", asteroid: "Ceres", derivedPoint: "vertex",
+    });
+    const { input } = readNatalChartLink(query);
+    const compare = new URL(houseComparisonLink(input), "http://localhost");
+    assert.equal(compare.pathname, "/chart/compare");
+    const { input: fromComparison } = readNatalChartLink(compare.searchParams);
+    assert.deepEqual(fromComparison, input);
+    const returnLink = new URL(chartResultLink(fromComparison), "http://localhost");
+    assert.equal(returnLink.pathname, "/chart/result");
+    assert.deepEqual(readNatalChartLink(returnLink.searchParams).input, input);
+    assert.deepEqual(natalChartRequest(fromComparison, "whole-sign"), {
+        historical: { dateTime: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent" },
+        deltaTModel: "ancient-compatibility", latitude: 39, longitude: 30, houseSystem: "whole-sign", zodiac: "lahiri", eclipticFrame: "vondrak",
+    });
+});
+
+test("The comparison preserves a resolved UTC instant at full precision and lets legacy links return to editing", () => {
+    const instant = "2055-05-11T04:00:07.807941Z";
+    const query = new URLSearchParams({ instant, tz: "UTC", lat: "80", lon: "0", house: "campanus" });
+    const { input } = readNatalChartLink(query);
+    assert.equal(natalChartRequest(input, "regiomontanus").instant, instant);
+    const legacy = readNatalChartLink(new URLSearchParams({ date: "2000-01-15T12:00:00", house: "placidus", fixedStar: "Regulus" }));
+    assert.match(legacy.message, /birthplace time zone/);
+    const editor = new URL(legacy.editHref, "http://localhost");
+    assert.equal(editor.searchParams.get("date"), "2000-01-15T12:00:00");
+    assert.equal(editor.searchParams.get("fixedStar"), "Regulus");
+});
+
+test("The comparison respects the local service queue and retains every house system when one is unavailable", async (context) => {
+    const instant = "2055-05-11T04:00:07.807941Z";
+    const { input } = readNatalChartLink(new URLSearchParams({ instant, tz: "UTC", lat: "80", lon: "0", house: "placidus" }));
+    let active = 0;
+    let peak = 0;
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(url, "/api/natal/chart");
+        const body = JSON.parse(options.body);
+        assert.equal(body.instant, instant);
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active--;
+        if (body.houseSystem === "placidus") return Response.json({ code: "house_unavailable" }, { status: 422 });
+        return Response.json({
+            instant, zodiac: "tropical", eclipticFrame: "standard", houseSystem: body.houseSystem,
+            longitudes, houseCusps: cusps, ascendant: 0, midheaven: 270,
+        });
+    });
+    const rows = await loadHouseComparison(input, new AbortController().signal);
+    assert.equal(peak, 1);
+    assert.deepEqual(rows.map(({ id }) => id), ["placidus", "equal", "whole-sign", "porphyry", "koch", "regiomontanus", "campanus"]);
+    assert.equal(rows[0].status, "unavailable");
+    assert.equal(rows.filter(({ status }) => status === "ready").length, 6);
 });
