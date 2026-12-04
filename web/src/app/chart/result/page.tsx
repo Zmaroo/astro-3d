@@ -10,6 +10,7 @@ import { DERIVED_POINTS } from "@/lib/derivedPoints";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
     ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES,
+    UNCONFIRMED_NATAL_POSITION_SETTINGS, formatNatalPositionSettings, matchesNatalPositionSettings,
     type HistoricalScale, type HouseSystem, type NatalApiError, type NatalChartResponse,
 } from "@/lib/natalChart";
 import {
@@ -207,6 +208,13 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
                     setLoad({ status: "error", error: data });
                     return;
                 }
+                if (result.ok && !matchesNatalPositionSettings(data, input)) {
+                    setLoad({
+                        status: "error",
+                        error: { code: "position_settings_unconfirmed", message: UNCONFIRMED_NATAL_POSITION_SETTINGS },
+                    });
+                    return;
+                }
                 if (
                     !result.ok || data.zodiac !== zodiac || data.eclipticFrame !== eclipticFrame || data.lunarNodes?.model !== lunarNodes
                     || ("historical" in epoch
@@ -299,6 +307,7 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
                             )}
                         </p>
                         <p className="text-sm text-neutral-400 mt-1">{zodiacLabel} zodiac</p>
+                        <p className="text-sm text-neutral-400 mt-1">{formatNatalPositionSettings(input)}</p>
                         {response.kernel && (response.historical || response.kernel.name === "DE441") && (
                             <p className="text-xs text-neutral-400 mt-1">
                                 {response.kernel.name}{response.historical && ` · ${frameLabel} ecliptic frame`}

@@ -2,15 +2,16 @@ import { selectedAsteroidNames } from "./asteroids";
 import { selectedDerivedPoints } from "./derivedPoints";
 import { selectedFixedStarNames } from "./fixedStars";
 import {
-    appendNatalPoints, isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime,
-    isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    DEFAULT_NATAL_POSITION_SETTINGS, appendNatalPoints, appendNatalPositionSettings,
+    isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime,
+    isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isObserver, isPositionMode, isZodiacMode,
     type EclipticFrame, type HistoricalDeltaTModel, type HistoricalTime, type HouseSystem,
-    type LunarNodeModel, type NatalPointSelection, type ZodiacMode,
+    type LunarNodeModel, type NatalPointSelection, type NatalPositionSettings, type ZodiacMode,
 } from "./natalChart";
 
 type ChartTime = { instant: string; timeZone: string } | { historical: HistoricalTime; deltaTModel: HistoricalDeltaTModel };
 
-export interface NatalChartInput extends NatalPointSelection {
+export interface NatalChartInput extends NatalPointSelection, NatalPositionSettings {
     epoch: ChartTime;
     latitude: number;
     longitude: number;
@@ -62,6 +63,12 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
     const zodiac = params.get("zodiac") ?? "tropical";
     const frame = params.get("frame");
     const eclipticFrame = frame ?? "standard";
+    const position = params.get("position");
+    const positionMode = position ?? DEFAULT_NATAL_POSITION_SETTINGS.positionMode;
+    const observerParam = params.get("observer");
+    const observer = observerParam ?? DEFAULT_NATAL_POSITION_SETTINGS.observer;
+    const elevation = params.get("elevation");
+    const elevationM = elevation === null ? DEFAULT_NATAL_POSITION_SETTINGS.elevationM : Number(elevation);
     const nodes = params.get("nodes");
     const selection = {
         asteroids: selectedAsteroidNames(params),
@@ -69,7 +76,10 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
         derivedPoints: selectedDerivedPoints(params),
     };
     const legacyDate = params.get("date");
-    const editValues = { date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon, house: houseSystem, zodiac, frame, nodes };
+    const editValues = {
+        date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon,
+        house: houseSystem, zodiac, frame, position, observer: observerParam, elevation, nodes,
+    };
 
     function editHref(overrides: Record<string, null> = {}) {
         const query = new URLSearchParams();
@@ -115,11 +125,23 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
     if (!isEclipticFrame(eclipticFrame) || (eclipticFrame === "vondrak" && !("historical" in epoch))) {
         return invalid("This link has an invalid ecliptic frame. Choose a frame under Historical date in the birth details.", { frame: null });
     }
+    if (!isPositionMode(positionMode)) {
+        return invalid("This link has an invalid position mode. Choose Apparent or Geometric.", { position: null });
+    }
+    if (!isObserver(observer)) {
+        return invalid("This link has an invalid observer. Choose Geocentric or Topocentric.", { observer: null, elevation: null });
+    }
+    if (elevation?.trim() === "" || !Number.isFinite(elevationM) || (observer === "geocentric" && elevationM !== 0)) {
+        return invalid("This link has an invalid elevation. Enter a height in meters for a topocentric observer.", { elevation: null });
+    }
     if (nodes !== null && !isLunarNodeModel(nodes)) {
         return invalid("This link has an invalid lunar node setting. Choose Off, Mean, or True in the birth details.", { nodes: null });
     }
     return {
-        input: { epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes: nodes ?? undefined, ...selection },
+        input: {
+            epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame,
+            positionMode, observer, elevationM, lunarNodes: nodes ?? undefined, ...selection,
+        },
         editHref: editHref(),
     };
 }
@@ -139,6 +161,7 @@ function chartQuery(input: NatalChartInput, epoch: ChartTime, houseSystem: House
     }
     if (input.lunarNodes) params.set("nodes", input.lunarNodes);
     if (input.eclipticFrame !== "standard") params.set("frame", input.eclipticFrame);
+    appendNatalPositionSettings(params, input);
     return appendNatalPoints(params, input);
 }
 
@@ -151,10 +174,10 @@ export function houseComparisonLink(input: NatalChartInput) {
 }
 
 export function natalChartRequest(input: NatalChartInput, houseSystem = input.houseSystem) {
-    const { epoch, latitude, longitude, zodiac, eclipticFrame } = input;
+    const { epoch, latitude, longitude, zodiac, eclipticFrame, positionMode, observer, elevationM } = input;
     return {
         ...("historical" in epoch ? { historical: epoch.historical, deltaTModel: epoch.deltaTModel } : { instant: epoch.instant }),
-        latitude, longitude, houseSystem, zodiac,
+        latitude, longitude, houseSystem, zodiac, positionMode, observer, elevationM,
         ...(eclipticFrame !== "standard" ? { eclipticFrame } : {}),
     };
 }

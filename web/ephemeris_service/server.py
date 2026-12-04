@@ -11,6 +11,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import ceil
 from pathlib import Path
+from sys import float_info
 from threading import Lock
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -25,7 +26,7 @@ from chart_ephemeris import (
     QuadrantHousesUnavailable,
 )
 from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
-from chart_ephemeris.engine import HouseSystem
+from chart_ephemeris.engine import HouseSystem, Observer, PositionMode
 from chart_ephemeris.fixed_stars import load_fixed_star_catalog
 from chart_ephemeris.timescale import (
     DeltaTModel,
@@ -222,6 +223,18 @@ def _coordinate(value: object, name: str, limit: int) -> float:
             f"invalid_{name.lower()}",
             f"{name} must be between {-limit} and {limit} degrees.",
         )
+    return float(value)
+
+
+def _elevation(value: object, observer: Observer) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not -float_info.max <= value <= float_info.max
+    ):
+        raise _invalid("invalid_elevation", "Enter a finite elevation in meters.")
+    if value != 0 and observer == "geocentric":
+        raise _invalid("invalid_elevation", "A nonzero elevation requires a topocentric observer.")
     return float(value)
 
 
@@ -561,6 +574,16 @@ def calculate_chart(
     zodiac: Zodiac = "tropical" if zodiac_mode == "tropical" else "sidereal"
     ayanamsa = None if zodiac == "tropical" else cast(Ayanamsa, zodiac_mode)
 
+    raw_position_mode = payload.get("positionMode", "apparent")
+    if raw_position_mode not in ("apparent", "geometric"):
+        raise _invalid("invalid_position_mode", "Choose Apparent or Geometric positions.")
+    position_mode = cast(PositionMode, raw_position_mode)
+    raw_observer = payload.get("observer", "geocentric")
+    if raw_observer not in ("geocentric", "topocentric"):
+        raise _invalid("invalid_observer", "Choose a Geocentric or Topocentric observer.")
+    observer = cast(Observer, raw_observer)
+    elevation_m = _elevation(payload.get("elevationM", 0.0), observer)
+
     raw_frame = payload.get("eclipticFrame", "standard")
     if raw_frame not in ("standard", "vondrak"):
         raise _invalid(
@@ -618,6 +641,9 @@ def calculate_chart(
                     time.tt_fraction if fixed_scale == "tt" else time.ut1_fraction
                 ),
                 delta_t_model=model,
+                position_mode=position_mode,
+                observer=observer,
+                elevation_m=elevation_m,
                 ecliptic_frame=ecliptic_frame,
                 house_system=house_system,
                 zodiac=zodiac,
@@ -649,6 +675,9 @@ def calculate_chart(
         **birth,
         "houseSystem": house_system,
         "zodiac": zodiac_mode,
+        "positionMode": position_mode,
+        "observer": observer,
+        "elevationM": elevation_m,
         "eclipticFrame": chart.ecliptic_frame,
         **_chart_snapshot(chart, lunar_nodes, requested_asteroids, requested_stars, include_speeds),
         "moonFraction": chart.moon_fraction,

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { loadHouseComparison, type HouseComparisonEntry } from "@/lib/houseComparison";
-import { ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, ZODIAC_MODES } from "@/lib/natalChart";
+import {
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, ZODIAC_MODES, formatNatalPositionSettings,
+} from "@/lib/natalChart";
 import {
     chartResultLink, formatBirthTime, formatHistoricalBirthTime, readNatalChartLink, type NatalChartInput,
 } from "@/lib/natalChartLink";
@@ -47,6 +49,7 @@ function HouseComparison({ input }: { input: NatalChartInput }) {
                         {`, ${Math.abs(input.longitude).toFixed(4)}° ${input.longitude < 0 ? "W" : "E"}`}
                         {deltaTLabel && ` · ${frameLabel} ecliptic · ${deltaTLabel} ΔT`}
                     </p>
+                    <p className="mt-1 text-sm text-neutral-400">{formatNatalPositionSettings(input)}</p>
                 </div>
                 <Link href={chartResultLink(input)} className="text-sm font-semibold text-purple-300 underline-offset-4 hover:underline">
                     Back to natal chart

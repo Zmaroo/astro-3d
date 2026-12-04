@@ -69,6 +69,9 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.equal(placidus.status, 200);
     assert.equal(wholeSign.response.engineVersion, "0.28.0");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
+    assert.equal(wholeSign.response.positionMode, "apparent");
+    assert.equal(wholeSign.response.observer, "geocentric");
+    assert.equal(wholeSign.response.elevationM, 0);
     assert.equal(wholeSign.response.kernel.name, "DE440");
     assert.equal(wholeSign.response.deltaTModel, "default");
     assert.equal(Object.hasOwn(wholeSign.response, "lunarNodes"), false);
@@ -81,6 +84,29 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.notEqual(wholeSign.response.midheaven, wholeSign.response.houseCusps[9]);
     assert.ok(Math.abs(wholeSign.response.ascendant - placidus.response.ascendant) < 1e-9);
     assert.ok(Math.abs(wholeSign.response.midheaven - placidus.response.midheaven) < 1e-9);
+});
+
+test("Natal observer and position settings change lunar longitude and preserve house geometry", async () => {
+    const input = { instant, ...denver, houseSystem: "alcabitius" };
+    const topocentric = { observer: "topocentric", elevationM: 1609.5 };
+    const [geocentric, apparent, geometric] = await Promise.all([
+        natalRequest("chart", input),
+        natalRequest("chart", { ...input, ...topocentric }),
+        natalRequest("chart", { ...input, ...topocentric, positionMode: "geometric" }),
+    ]);
+    assert.equal(geocentric.status, 200, JSON.stringify(geocentric.response));
+    for (const [mode, chart] of [["apparent", apparent], ["geometric", geometric]]) {
+        assert.equal(chart.status, 200, JSON.stringify(chart.response));
+        assert.equal(chart.response.observer, topocentric.observer);
+        assert.equal(chart.response.elevationM, topocentric.elevationM);
+        assert.equal(chart.response.positionMode, mode);
+        assert.equal(chart.response.ascendant, geocentric.response.ascendant);
+        assert.equal(chart.response.midheaven, geocentric.response.midheaven);
+        assert.deepEqual(chart.response.houseCusps, geocentric.response.houseCusps);
+        assert.equal(chart.response.moonFraction, geocentric.response.moonFraction);
+    }
+    assert.ok(Math.abs(apparent.response.longitudes.Moon - geocentric.response.longitudes.Moon) > 0.4);
+    assert.ok(Math.abs(apparent.response.longitudes.Moon - geometric.response.longitudes.Moon) > 1e-4);
 });
 
 test("The added house systems calculate distinct cusps for the same natal chart", async () => {
@@ -514,6 +540,23 @@ test("Charts at 2000 BCE preserve independent frame and Earth rotation choices",
     assertTimingChart(ut1Alternative, ut1AlternativeChart.response, "ut1");
     assert.ok(Math.abs(ut1Alternative.ut1OffsetSeconds) < 1e-6);
     assert.ok(Math.abs(ut1.response.longitudes.Moon - ut1Alternative.longitudes.Moon) > 0.1);
+
+    const station = { positionMode: "geometric", observer: "topocentric", elevationM: 4205 };
+    const [stationAdjusted, stationCompatible] = await Promise.all([
+        natalRequest("chart", { ...input, ...station }),
+        natalRequest("chart", { ...input, ...station, deltaTModel: "ancient-compatibility" }),
+    ]);
+    for (const chart of [stationAdjusted, stationCompatible]) {
+        assert.equal(chart.status, 200, JSON.stringify(chart.response));
+        assert.equal(chart.response.positionMode, station.positionMode);
+        assert.equal(chart.response.observer, station.observer);
+        assert.equal(chart.response.elevationM, station.elevationM);
+    }
+    const [stationAlternative] = stationAdjusted.response.timingSensitivity.alternatives;
+    assertTimingChart(stationAlternative, stationCompatible.response, "tt");
+    // A fixed TT still lets the topocentric Moon move as the UT1 station rotates.
+    assert.notEqual(stationAdjusted.response.longitudes.Moon, stationCompatible.response.longitudes.Moon);
+    assert.notEqual(stationAdjusted.response.longitudes.Moon, baseline.response.longitudes.Moon);
 });
 
 test("A clock sensitivity alternative outside kernel coverage keeps the original historical chart", async () => {
