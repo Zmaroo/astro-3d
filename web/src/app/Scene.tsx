@@ -75,7 +75,7 @@ function MoonWithLogic({ position }: { position: THREE.Vector3 }) {
 
 function SceneContent({
     simDate, planetPositions, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure,
-    skyRotation, showSky, markerLayer, selectedObservation, onSelectObservation, focusRequest,
+    skyRotation, showSky, markerLayer, selectedObservation, onSelectObservation, focusRequest, showOrbitTrails,
 }: {
     simDate: Date;
     planetPositions: RenderPositions;
@@ -85,6 +85,7 @@ function SceneContent({
     onModelFailure: (name: AsteroidName) => void;
     skyRotation: SceneSkyRotation | null;
     showSky: boolean;
+    showOrbitTrails: boolean;
     markerLayer: HTMLDivElement | null;
     selectedObservation: SkyObservationId | null;
     onSelectObservation: (id: SkyObservationId) => void;
@@ -126,7 +127,12 @@ function SceneContent({
 
             <Earth sunLight={sunLightRef} simDate={simDate} />
             <MoonWithLogic position={planetPositions.Moon} />
-            <Planets simDate={simDate} positions={planetPositions} sunLightRef={sunLightRef} />
+            <Planets
+                simDate={simDate}
+                positions={planetPositions}
+                sunLightRef={sunLightRef}
+                showOrbitTrails={showOrbitTrails}
+            />
             <ZodiacRing />
             <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
 
@@ -144,6 +150,7 @@ export default function Scene() {
     const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
     const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
     const [showSky, setShowSky] = useState(false);
+    const [showOrbitTrails, setShowOrbitTrails] = useState(false);
     const [markerLayer, setMarkerLayer] = useState<HTMLDivElement | null>(null);
     const toggleSky = useCallback(() => setShowSky((open) => !open), []);
     const [selectedObservation, setSelectedObservation] = useState<SkyObservationId | null>(null);
@@ -187,6 +194,7 @@ export default function Scene() {
                         onModelFailure={handleModelFailure}
                         skyRotation={engineFrame?.skyRotation ?? null}
                         showSky={showSky}
+                        showOrbitTrails={showOrbitTrails}
                         markerLayer={markerLayer}
                         selectedObservation={selectedObservation}
                         onSelectObservation={setSelectedObservation}
@@ -200,6 +208,8 @@ export default function Scene() {
                 selected={selectedObservation}
                 onToggle={toggleSky}
                 onLocate={locateObservation}
+                showOrbitTrails={showOrbitTrails}
+                onToggleOrbitTrails={() => setShowOrbitTrails((show) => !show)}
             />
             <AsteroidOverlayControls
                 enabled={showAsteroids}

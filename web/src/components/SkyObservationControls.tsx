@@ -58,11 +58,13 @@ function ObservationImages({ name, views }: { name: string; views: readonly Hubb
     );
 }
 
-export function SkyObservationControls({ open, selected, onToggle, onLocate }: {
+export function SkyObservationControls({ open, selected, onToggle, onLocate, showOrbitTrails, onToggleOrbitTrails }: {
     open: boolean;
     selected: SkyObservationId | null;
     onToggle: () => void;
     onLocate: (id: SkyObservationId) => void;
+    showOrbitTrails: boolean;
+    onToggleOrbitTrails: () => void;
 }) {
     const panelId = useId();
     const toggle = useRef<HTMLButtonElement>(null);
@@ -83,19 +85,34 @@ export function SkyObservationControls({ open, selected, onToggle, onLocate }: {
         <div className="fixed top-4 right-16 z-[51] flex items-center gap-2 text-white sm:right-36">
             <Link
                 href="/sky-replays"
+                aria-label="Sky replays"
                 className={`${BROWSE_BUTTON} min-h-9 border-white/20 bg-black/70 text-sm backdrop-blur-sm hover:border-cyan-200/60`}
             >
-                Sky replays
+                <span className="sm:hidden">Replays</span>
+                <span className="hidden sm:inline">Sky replays</span>
             </Link>
             <button
                 ref={toggle}
                 type="button"
                 onClick={onToggle}
+                aria-label="Explore sky"
                 aria-expanded={open}
                 aria-controls={open ? panelId : undefined}
                 className={`${BROWSE_BUTTON} min-h-9 border-white/20 bg-black/70 text-sm backdrop-blur-sm hover:border-cyan-200/60 aria-expanded:border-cyan-200/60 aria-expanded:bg-cyan-950/90`}
             >
-                Explore sky
+                <span className="sm:hidden">Sky</span>
+                <span className="hidden sm:inline">Explore sky</span>
+            </button>
+            <button
+                type="button"
+                onClick={onToggleOrbitTrails}
+                aria-label="Orbit trails"
+                aria-pressed={showOrbitTrails}
+                title="Show planet paths relative to Earth"
+                className={`${BROWSE_BUTTON} min-h-9 border-white/20 bg-black/70 text-sm backdrop-blur-sm hover:border-cyan-200/60 aria-pressed:border-cyan-200/60 aria-pressed:bg-cyan-950/90`}
+            >
+                <span className="sm:hidden">Orbits</span>
+                <span className="hidden sm:inline">Orbit trails</span>
             </button>
             {open && (
                 <section

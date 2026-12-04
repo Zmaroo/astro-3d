@@ -12,13 +12,14 @@ import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
 import { useOrbitTrails } from "./useOrbitTrails";
 
-export function Planets({ simDate, positions, sunLightRef }: {
+export function Planets({ simDate, positions, sunLightRef, showOrbitTrails }: {
     simDate: Date;
+    showOrbitTrails: boolean;
     positions: Readonly<Record<SceneBody, THREE.Vector3>>;
     sunLightRef: React.RefObject<THREE.DirectionalLight | null>;
 }) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);
-    const orbitAnchor = orbitMonthAnchor(simDate);
+    const orbitAnchor = showOrbitTrails ? orbitMonthAnchor(simDate) : null;
     const orbitTrails = useOrbitTrails(orbitAnchor);
 
     // Load Textures
@@ -125,7 +126,7 @@ export function Planets({ simDate, positions, sunLightRef }: {
                 </group>
             ))}
 
-            {planetMeshes.map(({ name }) => (
+            {orbitAnchor !== null && planetMeshes.map(({ name }) => (
                 <PlanetOrbit key={name} name={name} anchor={orbitAnchor} trail={orbitTrails?.[name]} />
             ))}
         </group>
