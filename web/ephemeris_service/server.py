@@ -32,6 +32,7 @@ from chart_ephemeris.timescale import (
     time_from_julian_date,
     time_from_ut1,
 )
+from ephemeris_service.halley import HalleyKernel, open_halley_kernel
 from numpy import array
 from skyfield.api import load
 from skyfield.constants import DAY_S
@@ -739,7 +740,7 @@ def calculate_asteroid_positions(
 
 
 def calculate_scene_positions(
-    payload: dict[str, object], engine: Ephemeris
+    payload: dict[str, object], engine: Ephemeris, halley_kernel: HalleyKernel | None = None
 ) -> dict[str, object]:
     raw_start = payload.get("start")
     error_code = "invalid_scene_batch"
@@ -750,6 +751,9 @@ def calculate_scene_positions(
     include_pluto = payload.get("includePluto", False)
     if not isinstance(include_pluto, bool):
         raise _invalid(error_code, "includePluto must be a boolean.")
+    include_halley = payload.get("includeHalley", False)
+    if not isinstance(include_halley, bool):
+        raise _invalid(error_code, "includeHalley must be a boolean.")
     bodies = (*SCENE_BODIES, "Pluto") if include_pluto else SCENE_BODIES
     try:
         start = datetime.fromisoformat(raw_start)
@@ -777,13 +781,19 @@ def calculate_scene_positions(
     # Rotate the ICRS vectors as a batch into the same ecliptic axes as the
     # asteroid overlay. Time is already on TT and the scene uses Standard.
     whole, fraction = zip(*tt, strict=True)
-    rotation = ecliptic_frame.rotation_at(UTC_TIMESCALE.tt_jd(whole, fraction))
+    time = UTC_TIMESCALE.tt_jd(whole, fraction)
+    rotation = ecliptic_frame.rotation_at(time)
     positions = {
         name: mxv(
             rotation, array([sample.icrs_xyz_au for sample in samples]).T
         ).T.tolist()
         for name, samples in states.items()
     }
+    if include_halley and halley_kernel is not None:
+        heliocentric = halley_kernel.heliocentric_positions_au(time)
+        if heliocentric is not None:
+            sun = array([sample.icrs_xyz_au for sample in states["Sun"]])
+            positions["Halley"] = mxv(rotation, (heliocentric + sun).T).T.tolist()
     return {
         "start": _utc_string(start),
         "stepMinutes": step_minutes,
@@ -864,9 +874,11 @@ class NatalServer(ThreadingHTTPServer):
         address: tuple[str, int],
         engine: Ephemeris,
         historical_engine: Ephemeris | None = None,
+        halley_kernel: HalleyKernel | None = None,
     ):
         self.engine = engine
         self.historical_engine = historical_engine
+        self.halley_kernel = halley_kernel
         self.chart_lock = Lock()
         super().__init__(address, NatalHandler)
 
@@ -951,7 +963,9 @@ class NatalHandler(BaseHTTPRequestHandler):
             elif self.path == "/scene-positions":
                 payload = self._read_json()
                 with self.server.chart_lock:
-                    result = calculate_scene_positions(payload, self.server.engine)
+                    result = calculate_scene_positions(
+                        payload, self.server.engine, self.server.halley_kernel
+                    )
             elif self.path == "/orbit-trails":
                 payload = self._read_json()
                 with self.server.chart_lock:
@@ -1041,7 +1055,8 @@ def main() -> None:
                 raise SystemExit(
                     f"Set {setting} to the pinned {profile} DE441 BSP file."
                 ) from exc
-        with NatalServer((host, port), engine, historical_engine) as server:
+        halley_kernel = resources.enter_context(open_halley_kernel())
+        with NatalServer((host, port), engine, historical_engine, halley_kernel) as server:
             print(
                 f"Natal chart service listening on {host}:{server.server_port}",
                 flush=True,

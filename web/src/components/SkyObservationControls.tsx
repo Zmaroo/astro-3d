@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { HALLEY_VISITS, type HalleyVisitId } from "@/lib/halleyVisits";
 import { SKY_MAP, type HubbleView } from "@/lib/skyObservations";
 import { SKY_CATEGORIES, SKY_TARGETS, type SkyCategory, type SkyTargetId, type SkyTargetInfo } from "@/lib/skyTargets";
 
@@ -86,7 +87,8 @@ function TargetDetails({ target, distanceAu }: { target: SkyTargetInfo; distance
                         className="h-auto max-h-60 w-full object-contain"
                         unoptimized
                     />
-                    <figcaption className="px-2.5 py-2 text-xs leading-snug text-cyan-200">
+                    <figcaption className="space-y-1.5 px-2.5 py-2 text-xs leading-snug text-cyan-200">
+                        {image.description && <p className="text-neutral-300">{image.description}</p>}
                         <a href={image.source} className="underline underline-offset-2">{image.credit}</a>
                     </figcaption>
                 </figure>
@@ -102,12 +104,14 @@ function TargetDetails({ target, distanceAu }: { target: SkyTargetInfo; distance
 
 export function SkyObservationControls({
     open, category, selected, onCategoryChange, onToggle, onLocate, showOrbitTrails, onToggleOrbitTrails,
-    plutoAvailable, distanceAu, followingPlanet, onReturnToEarth,
+    plutoAvailable, halleyAvailable, onJumpToHalley, distanceAu, followingPlanet, onReturnToEarth,
 }: {
     open: boolean;
     category: SkyCategory;
     selected: SkyTargetId | null;
     plutoAvailable: boolean;
+    halleyAvailable: boolean;
+    onJumpToHalley: (visit: HalleyVisitId) => void;
     distanceAu?: number;
     followingPlanet: boolean;
     onCategoryChange: (category: SkyCategory) => void;
@@ -206,10 +210,28 @@ export function SkyObservationControls({
                             </button>
                         ))}
                     </div>
+                    {category === "Comets" && (
+                        <div role="group" aria-label="Jump to a Halley visit" className="flex flex-wrap gap-2">
+                            {HALLEY_VISITS.map((visit) => (
+                                <button
+                                    type="button"
+                                    key={visit.id}
+                                    onClick={() => onJumpToHalley(visit.id)}
+                                    title={`${visit.title}, ${visit.dateLabel}`}
+                                    className={`${BROWSE_BUTTON} border-cyan-200/35 text-cyan-100 hover:bg-cyan-950`}
+                                >
+                                    {visit.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     {observation && (
                         <div className="space-y-2 border-t border-white/10 pt-3">
                             {observation.id === "Pluto" && !plutoAvailable && (
                                 <p className="text-xs text-amber-200">Pluto’s position is unavailable for this date or service.</p>
+                            )}
+                            {observation.id === "Halley" && !halleyAvailable && (
+                                <p className="text-xs text-amber-200">Halley’s position requires the comet ephemeris service and a supported date.</p>
                             )}
                             <TargetDetails target={observation} distanceAu={distanceAu} />
                         </div>

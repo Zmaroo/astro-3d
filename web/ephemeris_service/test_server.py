@@ -6,8 +6,9 @@ import time
 from contextlib import closing
 from datetime import datetime, timedelta
 from http import HTTPStatus
+from importlib.util import find_spec
 from itertools import product
-from math import atan2, cos, degrees, isfinite, radians, sin
+from math import atan2, cos, degrees, dist, isfinite, radians, sin
 from pathlib import Path
 from threading import Thread
 from typing import ClassVar
@@ -18,6 +19,7 @@ from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
 from chart_ephemeris.timescale import time_from_julian_date, time_from_ut1
+from ephemeris_service.halley import open_halley_kernel
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
     DE440_SHA256,
@@ -31,7 +33,7 @@ from ephemeris_service.server import (
     resolve_time,
 )
 from skyfield.api import load_file
-from skyfield.constants import DAY_S
+from skyfield.constants import AU_KM, DAY_S
 from skyfield.framelib import ecliptic_frame
 
 
@@ -129,6 +131,7 @@ class RunningChartServiceTest(TestCase):
     asteroid_paths: ClassVar[dict[str, Path]] = {}
     historical_kernel: str | None = None
     historical_profile = DE441_PROFILE
+    halley_kernel = None
 
     @classmethod
     def setUpClass(cls):
@@ -145,7 +148,7 @@ class RunningChartServiceTest(TestCase):
             else None
         )
         cls.server = cls.enterClassContext(
-            NatalServer(("127.0.0.1", 0), cls.engine, cls.historical_engine)
+            NatalServer(("127.0.0.1", 0), cls.engine, cls.historical_engine, cls.halley_kernel)
         )
         thread = Thread(target=cls.server.serve_forever)
         thread.start()
@@ -513,6 +516,13 @@ class ChartServiceTest(RunningChartServiceTest):
                     for actual, reference in zip(sample, expected, strict=True):
                         self.assertAlmostEqual(actual, reference, places=12)
 
+    def test_scene_batch_without_halley_kernel_keeps_planets(self):
+        payload = {"start": "2061-07-28T17:15:49Z", "stepMinutes": 30, "count": 3}
+        self.assertEqual(
+            self._post("scene-positions", {**payload, "includeHalley": True}),
+            self._post("scene-positions", payload),
+        )
+
     def test_scene_batch_limit_and_coverage_errors(self):
         payload = {"start": "2026-12-03T12:00:00Z", "stepMinutes": 30, "count": 241}
         status, batch = self._post("scene-positions", payload)
@@ -527,6 +537,7 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"stepMinutes": 0}, "invalid_scene_batch"),
             ({"stepMinutes": 1441}, "invalid_scene_batch"),
             ({"includePluto": "true"}, "invalid_scene_batch"),
+            ({"includeHalley": "true"}, "invalid_scene_batch"),
             ({"count": 1}, "invalid_scene_batch"),
             ({"count": 257}, "invalid_scene_batch"),
             ({"start": "1000-01-01T00:00:00Z"}, "date_out_of_range"),
@@ -535,6 +546,44 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("scene-positions", {**payload, **invalid})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)
+
+
+@skipUnless(find_spec("spiceypy"), "Install the existing asteroid extra to test the Halley SPK.")
+class HalleySceneServiceTest(RunningChartServiceTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.halley_kernel = cls.enterClassContext(open_halley_kernel())
+        super().setUpClass()
+
+    def test_scene_halley_matches_jpl_horizons_vectors(self):
+        # Horizons JPL#75, simultaneous Earth-centered ICRF vectors in AU.
+        # See HALLEY_EPHEMERIS_SOURCES.md for the independent vector request.
+        references = {
+            "1986-03-14T00:03:00Z": (0.4579205737833843, -0.766568812938905, -0.3587142760121249),
+            "2026-12-04T18:00:00Z": (-19.62101681696162, 28.26360368535178, 1.523028914573953),
+            "2061-07-28T17:15:49Z": (-0.2505859149313017, 0.2727654199761915, 0.3035314091657885),
+        }
+        for start, vector in references.items():
+            with self.subTest(start=start):
+                payload = {"start": start, "stepMinutes": 30, "count": 3, "includePluto": True}
+                status, batch = self._post("scene-positions", {**payload, "includeHalley": True})
+                self.assertEqual(status, HTTPStatus.OK)
+                comet = batch["positions"].pop("Halley")
+                self.assertEqual((status, batch), self._post("scene-positions", payload))
+                self.assertEqual(len(comet), 3)
+                self.assertNotEqual(comet[0], comet[-1])
+                epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(start))
+                expected = ecliptic_frame.rotation_at(epoch) @ vector
+                self.assertLess(dist(comet[0], expected) * AU_KM, 0.002)
+
+    def test_comet_outside_its_coverage_keeps_the_original_scene(self):
+        for start in ("1950-01-01T00:00:00Z", "2062-12-31T23:50:00Z"):
+            with self.subTest(start=start):
+                payload = {"start": start, "stepMinutes": 30, "count": 3}
+                self.assertEqual(
+                    self._post("scene-positions", {**payload, "includeHalley": True}),
+                    self._post("scene-positions", payload),
+                )
 
 
 class OrbitTrailServiceTest(RunningChartServiceTest):

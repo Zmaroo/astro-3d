@@ -36,7 +36,6 @@ export function SkyTargetControls({ positions, orientation, request }: {
         if (!orbit) return;
 
         if (request && lastRequest.current !== request) {
-            lastRequest.current = request;
             const { id } = request;
             const offset = camera.position.clone().sub(orbit.target);
 
@@ -44,14 +43,21 @@ export function SkyTargetControls({ positions, orientation, request }: {
                 const position = positions[id];
                 const target = SOLAR_SYSTEM_TARGETS.find((body) => body.id === id);
                 if (!position || !target) return;
+                lastRequest.current = request;
                 const positionOnScreen = getVisualPosition(position);
                 earthOffset.current ??= offset;
                 tracking.current = { id, previous: positionOnScreen };
                 const fitRadius = id === "Saturn" ? target.radius * 1.65 : target.radius;
-                // Start on the lit side, matching the scene's sunlight direction.
-                const litView = positions.Sun.clone().normalize().addScaledVector(camera.up, 0.25);
+                // Start on the lit side. View the comet from an angle so its tail is visible.
+                const litView = positions.Sun.clone().normalize();
+                if (id === "Halley") {
+                    litView.copy(positions.Sun).sub(position).normalize();
+                    litView.addScaledVector(new Vector3().crossVectors(camera.up, litView), 0.75);
+                }
+                litView.addScaledVector(camera.up, 0.25);
                 changeOrbitTarget(orbit, camera, positionOnScreen, litView.setLength(Math.max(3.2, fitRadius * 4.2)));
             } else {
+                lastRequest.current = request;
                 const previousEarthOffset = earthOffset.current ?? offset;
                 if (tracking.current || id === "Earth") {
                     changeOrbitTarget(orbit, camera, new Vector3(), previousEarthOffset);
@@ -87,13 +93,14 @@ export function SkyTargetControls({ positions, orientation, request }: {
     return <OrbitControls ref={controls} enableDamping />;
 }
 
-export function SolarSystemMarkers({ positions, selected, onSelect, portal }: {
+export function SolarSystemMarkers({ category, positions, selected, onSelect, portal }: {
+    category: "Planets" | "Comets";
     positions: Positions;
     selected: SkyTargetId | null;
     onSelect: (id: SkyTargetId) => void;
     portal: RefObject<HTMLElement>;
 }) {
-    return SOLAR_SYSTEM_TARGETS.map(({ id, name, radius }) => {
+    return SOLAR_SYSTEM_TARGETS.filter((target) => target.category === category).map(({ id, name, radius }) => {
         const position = positions[id];
         if (!position) return null;
         const display = getVisualPosition(position);

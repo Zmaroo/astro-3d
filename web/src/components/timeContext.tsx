@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useRef } from "react";
+import React, { createContext, useCallback, useContext, useState, useEffect, useRef } from "react";
 
 interface TimeContextType {
     simDate: Date;
@@ -22,11 +22,11 @@ export function TimeProvider({ children }: { children: React.ReactNode }) {
     const simTimeRef = useRef(simDate.getTime());
 
     // Custom setter to keep ref in sync when manually changed
-    const setSimDate = (d: Date) => {
+    const setSimDate = useCallback((d: Date) => {
         setSimDateState(d);
         setSeekRevision((revision) => revision + 1);
         simTimeRef.current = d.getTime();
-    };
+    }, []);
 
     useEffect(() => {
         let lastTime = Date.now();

@@ -1,10 +1,12 @@
 export type SceneVector = [number, number, number];
 export const SCENE_BODIES = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"] as const;
 export type SceneBody = typeof SCENE_BODIES[number];
-export type ScenePlanetPositions = Record<SceneBody, SceneVector> & { Pluto?: SceneVector };
+export const OPTIONAL_SCENE_BODIES = ["Pluto", "Halley"] as const;
+export type OptionalSceneBody = typeof OPTIONAL_SCENE_BODIES[number];
+export type ScenePlanetPositions = Record<SceneBody, SceneVector> & Partial<Record<OptionalSceneBody, SceneVector>>;
 export type SceneRotation = [SceneVector, SceneVector, SceneVector];
 type RequiredScenePlanetSamples = Record<SceneBody, SceneVector[]>;
-type ScenePlanetSamples = RequiredScenePlanetSamples & { Pluto?: SceneVector[] };
+type ScenePlanetSamples = RequiredScenePlanetSamples & Partial<Record<OptionalSceneBody, SceneVector[]>>;
 
 export interface SceneSkyRotation {
     start: SceneRotation;
@@ -64,7 +66,7 @@ export async function fetchScenePlanetWindow(start: number, signal: AbortSignal)
     const response = await fetch("/api/natal/scene-positions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start: new Date(start).toISOString(), stepMinutes: STEP_MINUTES, count: SAMPLE_COUNT, includePluto: true }),
+        body: JSON.stringify({ start: new Date(start).toISOString(), stepMinutes: STEP_MINUTES, count: SAMPLE_COUNT, includePluto: true, includeHalley: true }),
         signal,
     });
     const result: unknown = await response.json();
@@ -74,8 +76,10 @@ export async function fetchScenePlanetWindow(start: number, signal: AbortSignal)
         throw new Error("Invalid scene position batch.");
     }
 
-    const { Pluto: pluto, ...requiredPositions } = result.positions;
-    const positions = isSampleList(pluto) ? { ...requiredPositions, Pluto: pluto } : requiredPositions;
+    const { Pluto, Halley, ...requiredPositions } = result.positions;
+    const positions: ScenePlanetSamples = requiredPositions;
+    if (isSampleList(Pluto)) positions.Pluto = Pluto;
+    if (isSampleList(Halley)) positions.Halley = Halley;
     const rotations = result.icrsToEcliptic;
     const window: ScenePlanetWindow = { start, positions };
     if (Array.isArray(rotations) && rotations.length === 2
@@ -113,10 +117,10 @@ export function scenePlanetPositionsAt(windows: ScenePlanetWindow[], epoch: numb
             result[body] = fraction === 0 ? before : interpolate(before, after, fraction);
         }
         if (completePositions(result)) {
-            const plutoBefore = positions.Pluto?.[index];
-            const plutoAfter = positions.Pluto?.[nextIndex];
-            if (plutoBefore && plutoAfter) {
-                result.Pluto = fraction === 0 ? plutoBefore : interpolate(plutoBefore, plutoAfter, fraction);
+            for (const body of OPTIONAL_SCENE_BODIES) {
+                const before = positions[body]?.[index];
+                const after = positions[body]?.[nextIndex];
+                if (before && after) result[body] = fraction === 0 ? before : interpolate(before, after, fraction);
             }
             return {
                 positions: result,
