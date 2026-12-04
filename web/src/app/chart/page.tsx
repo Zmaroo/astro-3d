@@ -8,8 +8,10 @@ import { NATAL_SMALL_BODY_NAMES, selectedAsteroidNames, type NatalSmallBodyName 
 import { DERIVED_POINTS, selectedDerivedPoints, type DerivedPointId } from "@/lib/derivedPoints";
 import { FIXED_STAR_NAMES, selectedFixedStarNames, type FixedStarName } from "@/lib/fixedStars";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, appendNatalPoints, isEclipticFrame, isHistoricalCalendar,
-    isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, NATAL_OBSERVERS, POSITION_MODES,
+    ZODIAC_MODES, appendNatalPoints, appendNatalPositionSettings, isEclipticFrame, isHistoricalCalendar,
+    isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel,
+    isObserver, isPositionMode, isZodiacMode,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
@@ -47,6 +49,11 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [house, setHouse] = useState(isHouseSystem(requestedHouse) ? requestedHouse : "placidus");
     const requestedZodiac = params.get("zodiac");
     const [zodiac, setZodiac] = useState(isZodiacMode(requestedZodiac) ? requestedZodiac : "tropical");
+    const requestedPosition = params.get("position");
+    const requestedObserver = params.get("observer");
+    const [positionMode, setPositionMode] = useState(isPositionMode(requestedPosition) ? requestedPosition : "apparent");
+    const [observer, setObserver] = useState(isObserver(requestedObserver) ? requestedObserver : "geocentric");
+    const [elevation, setElevation] = useState(params.get("elevation") ?? "");
     const requestedNodes = params.get("nodes");
     const [nodes, setNodes] = useState<LunarNodeModel | "">(
         isLunarNodeModel(requestedNodes) ? requestedNodes : "",
@@ -75,6 +82,11 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
             setError("Enter a latitude from −90 to 90 and a longitude from −180 to 180.");
             return;
         }
+        const elevationM = observer === "topocentric" ? Number(elevation) : 0;
+        if (!Number.isFinite(elevationM)) {
+            setError("Enter a valid elevation in meters.");
+            return;
+        }
 
         function openChart(timeInput: Record<string, string>) {
             const query = new URLSearchParams({
@@ -89,6 +101,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 if (eclipticFrame !== "standard") query.set("frame", eclipticFrame);
                 if (deltaTModel !== "de441-adjusted") query.set("deltaT", deltaTModel);
             }
+            appendNatalPositionSettings(query, { positionMode, observer, elevationM });
             router.push(`/chart/result?${appendNatalPoints(query, { asteroids, fixedStars, derivedPoints })}`);
         }
 
@@ -405,6 +418,72 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         {ZODIAC_MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                     </select>
                 </div>
+
+                <details
+                    className="rounded border border-neutral-700 bg-black px-4 py-3"
+                    open={requestedPosition === "geometric" || requestedObserver === "topocentric"}
+                >
+                    <summary className="cursor-pointer rounded text-sm font-bold text-purple-300 hover:text-purple-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-400">
+                        Position settings
+                    </summary>
+                    <div className="mt-4 space-y-4">
+                        <div>
+                            <label htmlFor="birth-position-mode" className={labelClass}>Position calculation</label>
+                            <select
+                                id="birth-position-mode"
+                                name="position"
+                                value={positionMode}
+                                aria-describedby="birth-position-help"
+                                onChange={(event) => {
+                                    if (isPositionMode(event.target.value)) setPositionMode(event.target.value);
+                                }}
+                                className={inputClass}
+                            >
+                                {POSITION_MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                            </select>
+                            <p id="birth-position-help" className="mt-2 text-sm text-neutral-400">
+                                Apparent positions include light travel time and other viewing corrections. Geometric positions use the bodies at the same instant.
+                            </p>
+                        </div>
+                        <div>
+                            <label htmlFor="birth-observer" className={labelClass}>Observer</label>
+                            <select
+                                id="birth-observer"
+                                name="observer"
+                                value={observer}
+                                aria-describedby="birth-observer-help"
+                                onChange={(event) => {
+                                    if (isObserver(event.target.value)) setObserver(event.target.value);
+                                }}
+                                className={inputClass}
+                            >
+                                {NATAL_OBSERVERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                            </select>
+                            <p id="birth-observer-help" className="mt-2 text-sm text-neutral-400">
+                                Geocentric uses Earth&apos;s center. Topocentric uses the birthplace and can shift the Moon&apos;s placement.
+                            </p>
+                        </div>
+                        {observer === "topocentric" && (
+                            <div>
+                                <label htmlFor="birth-elevation" className={labelClass}>Elevation (meters)</label>
+                                <input
+                                    id="birth-elevation"
+                                    name="elevation"
+                                    type="number"
+                                    step="any"
+                                    placeholder="0"
+                                    value={elevation}
+                                    aria-describedby="birth-elevation-help"
+                                    onChange={(event) => setElevation(event.target.value)}
+                                    className={inputClass}
+                                />
+                                <p id="birth-elevation-help" className="mt-2 text-sm text-neutral-400">
+                                    Height above the WGS84 ellipsoid. Leave blank to use 0 m.
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                </details>
 
                 <div>
                     <label htmlFor="birth-lunar-nodes" className={labelClass}>Lunar nodes (optional)</label>

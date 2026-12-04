@@ -48,6 +48,67 @@ export function isZodiacMode(value: unknown): value is ZodiacMode {
     return ZODIAC_MODES.some(({ id }) => id === value);
 }
 
+export const POSITION_MODES = [
+    { id: "apparent", label: "Apparent" },
+    { id: "geometric", label: "Geometric" },
+] as const;
+
+export const NATAL_OBSERVERS = [
+    { id: "geocentric", label: "Geocentric" },
+    { id: "topocentric", label: "Topocentric" },
+] as const;
+
+export type PositionMode = typeof POSITION_MODES[number]["id"];
+export type Observer = typeof NATAL_OBSERVERS[number]["id"];
+
+export interface NatalPositionSettings {
+    positionMode: PositionMode;
+    observer: Observer;
+    elevationM: number;
+}
+
+export const DEFAULT_NATAL_POSITION_SETTINGS = {
+    positionMode: "apparent",
+    observer: "geocentric",
+    elevationM: 0,
+} as const satisfies NatalPositionSettings;
+
+export const UNCONFIRMED_NATAL_POSITION_SETTINGS = "The chart service couldn’t confirm the position settings. Restart it with the updated Astro-3D code.";
+
+export function isPositionMode(value: unknown): value is PositionMode {
+    return POSITION_MODES.some(({ id }) => id === value);
+}
+
+export function isObserver(value: unknown): value is Observer {
+    return NATAL_OBSERVERS.some(({ id }) => id === value);
+}
+
+export function appendNatalPositionSettings(query: URLSearchParams, settings: NatalPositionSettings) {
+    if (settings.positionMode !== "apparent") query.set("position", settings.positionMode);
+    if (settings.observer !== "geocentric") query.set("observer", settings.observer);
+    if (settings.observer === "topocentric" && settings.elevationM !== 0) {
+        query.set("elevation", String(settings.elevationM));
+    }
+    return query;
+}
+
+export function formatNatalPositionSettings({ positionMode, observer, elevationM }: NatalPositionSettings) {
+    const mode = positionMode === "apparent" ? "Apparent" : "Geometric";
+    return observer === "geocentric"
+        ? `${mode} · Geocentric`
+        : `${mode} · Topocentric · ${elevationM.toLocaleString("en-US", { maximumFractionDigits: 3 })} m`;
+}
+
+export function matchesNatalPositionSettings(actual: Partial<NatalPositionSettings>, expected: NatalPositionSettings) {
+    // Older versions of the chart service use the defaults without echoing the settings.
+    const confirmed = "positionMode" in actual || "observer" in actual || "elevationM" in actual
+        ? actual
+        : DEFAULT_NATAL_POSITION_SETTINGS;
+    return confirmed.positionMode === expected.positionMode
+        && confirmed.observer === expected.observer
+        && confirmed.elevationM === expected.elevationM;
+}
+
 export type LunarNodeModel = "mean" | "true";
 
 export function isLunarNodeModel(value: unknown): value is LunarNodeModel {
@@ -132,7 +193,7 @@ interface HistoricalEpoch extends HistoricalTime {
     fraction: number;
 }
 
-interface NatalChartFields {
+interface NatalChartFields extends Partial<NatalPositionSettings> {
     houseSystem: HouseSystem;
     zodiac: ZodiacMode;
     eclipticFrame: EclipticFrame;

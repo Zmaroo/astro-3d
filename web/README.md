@@ -38,6 +38,10 @@ Enter the local birth time and the birthplace's IANA zone, such as `America/Denv
 
 Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the birth chart form. Shared links preserve the choice in `zodiac`. Links and API requests that omit it use Tropical. The chart API accepts `"tropical"`, `"lahiri"`, and `"fagan-bradley"`. The results include Pluto's placement and show the engine's `moonFraction` as the percentage of the Moon's visible disk illuminated at the birth instant.
 
+Open **Position settings** to choose apparent or geometric positions and a geocentric or topocentric observer. Apparent geocentric positions are the default. Topocentric charts use the birthplace latitude and longitude and an optional elevation in meters above the WGS84 ellipsoid. The settings apply to positions of planets, small bodies, and fixed stars, and can change their signs, house assignments, and aspects. House cusps use the birth time and coordinates. The engine calculates lunar illumination from apparent geocentric positions.
+
+The natal API accepts and returns `positionMode` (`"apparent"` or `"geometric"`), `observer` (`"geocentric"` or `"topocentric"`), and `elevationM` (0 by default). Set a nonzero elevation with a topocentric observer. Shared links retain the options in `position`, `observer`, and `elevation`. The result and house comparison show the settings used.
+
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
 
 Open **Compare house systems** from the chart result to see all eleven systems for the same birth instant and settings. Use the wheel selectors to compare any two available systems. All eleven systems, including **Alcabitius**, are available in the natal form’s **House system** selector. The comparison keeps unavailable systems in the table and explains why a calculation could not be shown.

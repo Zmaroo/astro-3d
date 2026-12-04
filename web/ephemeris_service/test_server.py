@@ -204,6 +204,9 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["houseSystem"], "whole-sign")
         self.assertEqual(chart["engineVersion"], "0.28.0")
         self.assertEqual(chart["eclipticFrame"], "standard")
+        self.assertEqual(chart["positionMode"], "apparent")
+        self.assertEqual(chart["observer"], "geocentric")
+        self.assertEqual(chart["elevationM"], 0)
         self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
         self.assertEqual(chart["deltaTModel"], "default")
         self.assertEqual(len(chart["longitudes"]), 10)
@@ -292,6 +295,65 @@ class ChartServiceTest(RunningChartServiceTest):
         )
         self.assertEqual(rates, reference.planet_longitude_speeds)
         self.assertEqual(self._post("chart", payload), (status, chart))
+
+    def test_observer_and_position_modes_forward_to_the_engine(self):
+        instant = "2000-01-15T19:00:00Z"
+        latitude, longitude = 39.74, -104.99
+        payload = {
+            "instant": instant, "latitude": latitude, "longitude": longitude,
+            "houseSystem": "alcabitius", "includeSpeeds": True,
+            "lunarNodes": "true", "derivedPoints": ["part-of-fortune"],
+        }
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        baseline_status, baseline = self._post("chart", payload)
+        self.assertEqual(baseline_status, HTTPStatus.OK, baseline)
+        sites = (
+            ("geocentric", None),
+            ("topocentric", None),
+            ("topocentric", 1609.5),
+            ("topocentric", -20.25),
+        )
+        for position_mode, (observer, elevation) in product(("apparent", "geometric"), sites):
+            with self.subTest(position_mode=position_mode, observer=observer, elevation=elevation):
+                options: dict[str, object] = {"positionMode": position_mode, "observer": observer}
+                if elevation is not None:
+                    options["elevationM"] = elevation
+                status, chart = self._post("chart", {**payload, **options})
+                self.assertEqual(status, HTTPStatus.OK, chart)
+                reference = self.engine.calculate_julian_date(
+                    float(epoch.whole), latitude, longitude,
+                    scale="tt", fraction=float(epoch.tt_fraction),
+                    house_system="alcabitius", position_mode=position_mode,
+                    observer=observer, elevation_m=elevation or 0, include_speeds=True,
+                    lunar_nodes="true", derived_points=["part-of-fortune"],
+                )
+                self.assertEqual(chart["positionMode"], position_mode)
+                self.assertEqual(chart["observer"], observer)
+                self.assertEqual(chart["elevationM"], elevation or 0)
+                self.assertEqual(chart["longitudes"], reference.planet_longitudes)
+                self.assertEqual(chart["planetLongitudeSpeeds"], reference.planet_longitude_speeds)
+                self.assertEqual(chart["derivedPointLongitudes"], reference.derived_point_longitudes)
+                for key in ("houseCusps", "ascendant", "midheaven", "moonFraction", "lunarNodes"):
+                    self.assertEqual(chart[key], baseline[key])
+
+    def test_invalid_observer_position_mode_and_elevation_are_rejected(self):
+        payload = {
+            "instant": "2000-01-15T19:00:00Z", "latitude": 39.74, "longitude": -104.99,
+            "houseSystem": "alcabitius",
+        }
+        for options, code in (
+            ({"observer": "heliocentric"}, "invalid_observer"),
+            ({"positionMode": "true"}, "invalid_position_mode"),
+            ({"elevationM": 1609}, "invalid_elevation"),
+            *(
+                ({"observer": "topocentric", "elevationM": value}, "invalid_elevation")
+                for value in ("1609", True, None, float("nan"), float("inf"), 10**400)
+            ),
+        ):
+            with self.subTest(options=options):
+                status, error = self._post("chart", {**payload, **options})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY, error)
+                self.assertEqual(error["code"], code)
 
     def test_missing_fixed_star_catalog_leaves_the_chart_available(self):
         payload = {

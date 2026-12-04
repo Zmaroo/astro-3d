@@ -25,7 +25,7 @@ const astrology = await compile("astrology", {
 });
 const { chartFromPositions } = await import(astrology);
 const natalChart = await compile("natalChart", { "./asteroids": asteroids });
-const { appendNatalPoints } = await import(natalChart);
+const { appendNatalPoints, matchesNatalPositionSettings } = await import(natalChart);
 const { selectedFixedStarNames } = await import(fixedStars);
 const { selectedDerivedPoints } = await import(derivedPoints);
 const natalChartLink = await compile("natalChartLink", {
@@ -122,10 +122,15 @@ test("A comparison keeps the exact historical settings and selected points when 
     const query = new URLSearchParams({
         historical: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent", deltaT: "ancient-compatibility",
         lat: "39", lon: "30", zodiac: "lahiri", frame: "vondrak", house: "alcabitius", nodes: "true",
+        position: "geometric", observer: "topocentric", elevation: "-37.5",
         fixedStar: "Regulus", asteroid: "Ceres", derivedPoint: "vertex",
     });
-    const { input } = readNatalChartLink(query);
+    const { input, editHref } = readNatalChartLink(query);
     assert.equal(input.houseSystem, "alcabitius");
+    const editor = new URL(editHref, "http://localhost");
+    for (const key of ["position", "observer", "elevation"]) {
+        assert.equal(editor.searchParams.get(key), query.get(key));
+    }
     const compare = new URL(houseComparisonLink(input), "http://localhost");
     assert.equal(compare.pathname, "/chart/compare");
     const { input: fromComparison } = readNatalChartLink(compare.searchParams);
@@ -136,6 +141,7 @@ test("A comparison keeps the exact historical settings and selected points when 
     assert.deepEqual(natalChartRequest(fromComparison, "whole-sign"), {
         historical: { dateTime: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent" },
         deltaTModel: "ancient-compatibility", latitude: 39, longitude: 30, houseSystem: "whole-sign", zodiac: "lahiri", eclipticFrame: "vondrak",
+        positionMode: "geometric", observer: "topocentric", elevationM: -37.5,
     });
 });
 
@@ -144,6 +150,13 @@ test("The comparison preserves a resolved UTC instant at full precision and lets
     const query = new URLSearchParams({ instant, tz: "UTC", lat: "80", lon: "0", house: "campanus" });
     const { input } = readNatalChartLink(query);
     assert.equal(natalChartRequest(input, "regiomontanus").instant, instant);
+    assert.equal(input.positionMode, "apparent");
+    assert.equal(input.observer, "geocentric");
+    assert.equal(input.elevationM, 0);
+    assert.equal(matchesNatalPositionSettings({}, input), true);
+    assert.equal(matchesNatalPositionSettings({ observer: "geocentric" }, input), false);
+    assert.equal(matchesNatalPositionSettings({}, { ...input, observer: "topocentric" }), false);
+    assert.equal(new URL(chartResultLink(input), "http://localhost").searchParams.has("observer"), false);
     const legacy = readNatalChartLink(new URLSearchParams({ date: "2000-01-15T12:00:00", house: "placidus", fixedStar: "Regulus" }));
     assert.match(legacy.message, /birthplace time zone/);
     const editor = new URL(legacy.editHref, "http://localhost");
@@ -151,21 +164,43 @@ test("The comparison preserves a resolved UTC instant at full precision and lets
     assert.equal(editor.searchParams.get("fixedStar"), "Regulus");
 });
 
+test("The chart link reports invalid position settings with a way to edit them", () => {
+    const valid = { instant: "2000-01-15T19:00:00Z", tz: "America/Denver", lat: "39.74", lon: "-104.99", house: "alcabitius" };
+    for (const [settings, error] of [
+        [{ position: "unknown" }, /invalid position mode/],
+        [{ observer: "unknown" }, /invalid observer/],
+        [{ elevation: "1609" }, /invalid elevation/],
+        [{ observer: "topocentric", elevation: "Infinity" }, /invalid elevation/],
+        [{ observer: "topocentric", elevation: "" }, /invalid elevation/],
+    ]) {
+        const result = readNatalChartLink(new URLSearchParams({ ...valid, ...settings }));
+        assert.match(result.message, error);
+        assert.equal(new URL(result.editHref, "http://localhost").pathname, "/chart");
+    }
+});
+
 test("The comparison respects the local service queue and retains every house system when one is unavailable", async (context) => {
     const instant = "2055-05-11T04:00:07.807941Z";
-    const { input } = readNatalChartLink(new URLSearchParams({ instant, tz: "UTC", lat: "80", lon: "0", house: "placidus" }));
+    const { input } = readNatalChartLink(new URLSearchParams({
+        instant, tz: "UTC", lat: "80", lon: "0", house: "placidus",
+        position: "geometric", observer: "topocentric", elevation: "250",
+    }));
     let active = 0;
     let peak = 0;
     context.mock.method(globalThis, "fetch", async (url, options) => {
         assert.equal(url, "/api/natal/chart");
         const body = JSON.parse(options.body);
         assert.equal(body.instant, instant);
+        assert.equal(body.positionMode, "geometric");
+        assert.equal(body.observer, "topocentric");
+        assert.equal(body.elevationM, 250);
         peak = Math.max(peak, ++active);
         await new Promise((resolve) => setImmediate(resolve));
         active--;
         if (body.houseSystem === "placidus") return Response.json({ code: "house_unavailable" }, { status: 422 });
         return Response.json({
             instant, zodiac: "tropical", eclipticFrame: "standard", houseSystem: body.houseSystem,
+            positionMode: body.positionMode, observer: body.observer, elevationM: body.houseSystem === "equal" ? 0 : body.elevationM,
             longitudes, houseCusps: cusps, ascendant: 0, midheaven: 270,
         });
     });
@@ -176,5 +211,6 @@ test("The comparison respects the local service queue and retains every house sy
         "porphyry", "sripati", "alcabitius", "koch", "regiomontanus", "campanus",
     ]);
     assert.equal(rows[0].status, "unavailable");
-    assert.equal(rows.filter(({ status }) => status === "ready").length, 10);
+    assert.equal(rows.find(({ id }) => id === "equal").status, "unavailable");
+    assert.equal(rows.filter(({ status }) => status === "ready").length, 9);
 });

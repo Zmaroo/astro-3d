@@ -1,5 +1,8 @@
 import { chartFromPositions, type ChartResult } from "./astrology";
-import { HOUSE_SYSTEMS, type HouseSystem, type NatalApiError, type NatalChartResponse } from "./natalChart";
+import {
+    HOUSE_SYSTEMS, UNCONFIRMED_NATAL_POSITION_SETTINGS, matchesNatalPositionSettings,
+    type HouseSystem, type NatalApiError, type NatalChartResponse,
+} from "./natalChart";
 import { natalChartRequest, type NatalChartInput } from "./natalChartLink";
 
 export const HOUSE_COMPARISON_PLANETS = [
@@ -41,6 +44,9 @@ async function loadHouseSystem(input: NatalChartInput, id: HouseSystem, signal: 
                 ? "Unavailable for this birth time and location."
                 : data.message;
             return { id, status: "unavailable", message };
+        }
+        if (response.ok && !matchesNatalPositionSettings(data, input)) {
+            return { id, status: "unavailable", message: UNCONFIRMED_NATAL_POSITION_SETTINGS };
         }
         if (
             !response.ok || !matchesSettings(data, input, id)
