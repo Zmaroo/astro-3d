@@ -40,7 +40,7 @@ export function lerp(a: number, b: number, t: number): number {
  */
 export function getGST(jd: number): number {
     const T = (jd - 2451545.0) / 36525.0;
-    let gst = 280.46061837 + 360.98564736629 * (jd - 2451545.0) + T * T * (0.000387933 - T / 38710000.0);
+    const gst = 280.46061837 + 360.98564736629 * (jd - 2451545.0) + T * T * (0.000387933 - T / 38710000.0);
     return normalizeDegrees(gst);
 }
 

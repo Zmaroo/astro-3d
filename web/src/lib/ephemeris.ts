@@ -23,9 +23,6 @@ interface OrbitalElements {
     M: number;
 }
 
-// Rates per day
-const CY = 36525; // days per century
-
 function getElements(name: PlanetName, d: number): OrbitalElements {
     // d is days since J2000.0
 
@@ -135,7 +132,6 @@ function getMoonPosition(d: number): THREE.Vector3 {
 }
 
 function solveKepler(M: number, e: number): number {
-    let E = M; // Initial guess (in radians usually, but here inputs are degrees, so watch out)
     const Mrad = degToRad(M);
     let E_curr = Mrad;
 
@@ -197,8 +193,6 @@ function getHeliocentricPosition(name: PlanetName, d: number): THREE.Vector3 {
 
 function getEarthHeliocentric(d: number): THREE.Vector3 {
     // Earth elements
-    const N = 0; // Reference plane
-    const i = 0; // Reference plane
     const w = 102.9404 + 4.70935e-5 * d;
     const a = 1.000000;
     const e = 0.016709 - 1.151e-9 * d;
