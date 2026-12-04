@@ -1,10 +1,14 @@
 "use client";
 
-import React from "react";
+import { useSyncExternalStore, type ChangeEvent } from "react";
 import { useTime } from "./timeContext";
+
+const subscribeToBrowser = () => () => {};
 
 export default function TimeControls() {
     const { simDate, setSimDate, speed, setSpeed, isPaused, setIsPaused } = useTime();
+    // The local clock and scrubber depend on the browser's time zone.
+    const hydrated = useSyncExternalStore(subscribeToBrowser, () => true, () => false);
 
     const handleNow = () => {
         setSimDate(new Date());
@@ -24,7 +28,7 @@ export default function TimeControls() {
         });
     };
 
-    const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleScrub = (e: ChangeEvent<HTMLInputElement>) => {
         // The slider uses hundredths of an hour. Convert its integer ticks
         // before flooring to minutes so exact values like 1.20 land at 1:12.
         const hourTicks = Math.round(Number(e.target.value) * 100);
@@ -35,16 +39,12 @@ export default function TimeControls() {
     };
 
     // Current hour float for scrubber default
-    const currentHour = simDate.getHours() + simDate.getMinutes() / 60;
-
-    // Hydration fix
-    const [mounted, setMounted] = React.useState(false);
-    React.useEffect(() => setMounted(true), []);
+    const currentHour = hydrated ? simDate.getHours() + simDate.getMinutes() / 60 : 0;
 
     return (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-neutral-900/80 backdrop-blur-md text-white px-6 py-3 rounded-2xl flex flex-col md:flex-row items-center gap-4 border border-white/10 shadow-xl z-50">
             <div className="text-sm font-mono min-w-[220px] text-center md:text-left">
-                {mounted ? <time dateTime={simDate.toISOString()}>{formatTime(simDate)}</time> : <span className="opacity-0">Loading...</span>}
+                {hydrated ? <time dateTime={simDate.toISOString()}>{formatTime(simDate)}</time> : <span className="opacity-0">Loading...</span>}
             </div>
 
             <div className="flex items-center gap-2">
