@@ -202,7 +202,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.28.0")
+        self.assertEqual(chart["engineVersion"], "0.29.0")
         self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["positionMode"], "apparent")
         self.assertEqual(chart["observer"], "geocentric")
@@ -229,7 +229,10 @@ class ChartServiceTest(RunningChartServiceTest):
             "houseSystem": "whole-sign",
             "zodiac": "lahiri",
         }
-        names = ["mean-black-moon-lilith", "vertex", "part-of-fortune"]
+        names = [
+            "mean-black-moon-lilith", "true-black-moon-lilith",
+            "interpolated-black-moon-lilith", "vertex", "part-of-fortune",
+        ]
         status, chart = self._post("chart", {**payload, "derivedPoints": names})
         self.assertEqual(status, HTTPStatus.OK, chart)
         epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
@@ -895,7 +898,10 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         super().setUpClass()
 
     def test_derived_points_are_recomputed_for_each_historical_timing_alternative(self):
-        names = ["mean-black-moon-lilith", "vertex", "part-of-fortune"]
+        names = [
+            "mean-black-moon-lilith", "true-black-moon-lilith",
+            "interpolated-black-moon-lilith", "vertex", "part-of-fortune",
+        ]
         status, chart = self._post("chart", {
             "historical": {"dateTime": "-0584-05-28T12:00", "calendar": "julian", "scale": "local-mean"},
             "latitude": 38.5,

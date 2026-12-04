@@ -46,7 +46,7 @@ from skyfield.timelib import Time, julian_day
 if TYPE_CHECKING:
     from chart_ephemeris import DerivedPoint, EclipticFrame
 
-ENGINE_VERSION = "0.28.0"
+ENGINE_VERSION = "0.29.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
@@ -283,7 +283,7 @@ def _requested_derived_points(payload: dict[str, object]) -> tuple["DerivedPoint
     ):
         raise _invalid(
             "invalid_derived_points",
-            "Choose any of Mean Black Moon Lilith, Vertex, and Part of Fortune once each.",
+            "Choose available calculated points once each.",
         )
     return tuple(cast("DerivedPoint", name) for name in names)
 
