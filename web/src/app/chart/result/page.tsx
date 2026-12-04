@@ -4,14 +4,15 @@ import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
+import { asteroidAsset, selectedAsteroidNames } from "@/lib/asteroids";
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
+import { selectedFixedStarNames } from "@/lib/fixedStars";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, appendNatalPoints, isEclipticFrame, isHistoricalCalendar,
     isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
     type EclipticFrame, type HistoricalDeltaTModel, type HistoricalScale, type HistoricalTime, type HouseSystem, type LunarNodeModel, type NatalApiError,
-    type NatalChartResponse, type ZodiacMode,
+    type NatalChartResponse, type NatalPointSelection, type ZodiacMode,
 } from "@/lib/natalChart";
 import ChartTimingComparison from "./ChartTimingComparison";
 
@@ -20,7 +21,7 @@ type ChartTimeInput = { instant: string; timeZone: string } | {
     deltaTModel: HistoricalDeltaTModel;
 };
 
-interface NatalChartInput {
+interface NatalChartInput extends NatalPointSelection {
     epoch: ChartTimeInput;
     latitude: number;
     longitude: number;
@@ -28,7 +29,6 @@ interface NatalChartInput {
     zodiac: ZodiacMode;
     eclipticFrame: EclipticFrame;
     lunarNodes?: LunarNodeModel;
-    asteroids: NatalSmallBodyName[];
 }
 
 type LoadState =
@@ -47,12 +47,12 @@ function isTimeZone(timeZone: string) {
     }
 }
 
-function editChartLink(values: Record<string, string | null>, asteroids: readonly NatalSmallBodyName[]) {
+function editChartLink(values: Record<string, string | null>, selection: NatalPointSelection) {
     const params = new URLSearchParams();
     for (const [name, value] of Object.entries(values)) {
         if (value !== null) params.set(name, value);
     }
-    const query = appendAsteroids(params, asteroids).toString();
+    const query = appendNatalPoints(params, selection).toString();
     return query ? `/chart?${query}` : "/chart";
 }
 
@@ -71,7 +71,7 @@ function chartResultLink(input: NatalChartInput, epoch = input.epoch, houseSyste
     }
     if (input.lunarNodes) params.set("nodes", input.lunarNodes);
     if (input.eclipticFrame !== "standard") params.set("frame", input.eclipticFrame);
-    return `/chart/result?${appendAsteroids(params, input.asteroids)}`;
+    return `/chart/result?${appendNatalPoints(params, input)}`;
 }
 
 function timeScaleLabel(scale: HistoricalScale) {
@@ -221,7 +221,10 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
                                 href: chartResultLink(input, alternativeEpoch),
                                 deltaTSeconds: alternative.deltaTSeconds,
                                 ut1OffsetSeconds: alternative.ut1OffsetSeconds,
-                                chart: chartFromPositions(alternative.longitudes, alternative.houseCusps, alternative, alternative.lunarNodes, alternative.asteroids),
+                                chart: chartFromPositions(
+                                    alternative.longitudes, alternative.houseCusps, alternative,
+                                    alternative.lunarNodes, alternative.asteroids, alternative,
+                                ),
                             }} />
                         );
                     })}
@@ -251,17 +254,17 @@ function ChartResultContent() {
     const frame = params.get("frame");
     const eclipticFrame = frame ?? "standard";
     const nodes = params.get("nodes");
-    const asteroids = selectedAsteroidNames(params);
+    const selection = { asteroids: selectedAsteroidNames(params), fixedStars: selectedFixedStarNames(params) };
     const legacyDate = params.get("date");
     const editValues = { date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon, house: houseSystem, zodiac, frame, nodes };
-    const editHref = editChartLink(editValues, asteroids);
+    const editHref = editChartLink(editValues, selection);
 
     let epoch: ChartTimeInput;
     if (!isHistoricalDeltaTModel(deltaTModel) || (deltaT !== null && historical === null)) {
         return (
             <ChartError
                 message="This link has an invalid ΔT setting. Choose an Earth rotation model under Historical date."
-                editHref={editChartLink({ ...editValues, deltaT: null }, asteroids)}
+                editHref={editChartLink({ ...editValues, deltaT: null }, selection)}
             />
         );
     }
@@ -284,13 +287,13 @@ function ChartResultContent() {
     const latitude = coordinate(lat, 90);
     const longitude = coordinate(lon, 180);
     if (latitude === null || longitude === null || !isHouseSystem(houseSystem)) {
-        return <ChartError message="This link needs valid coordinates and a house system." editHref={editChartLink(editValues, asteroids)} />;
+        return <ChartError message="This link needs valid coordinates and a house system." editHref={editChartLink(editValues, selection)} />;
     }
     if (!isZodiacMode(zodiac)) {
         return (
             <ChartError
                 message="This link has an invalid zodiac. Choose Tropical, Lahiri, or Fagan–Bradley in the birth details."
-                editHref={editChartLink({ ...editValues, zodiac: null }, asteroids)}
+                editHref={editChartLink({ ...editValues, zodiac: null }, selection)}
             />
         );
     }
@@ -298,7 +301,7 @@ function ChartResultContent() {
         return (
             <ChartError
                 message="This link has an invalid ecliptic frame. Choose a frame under Historical date in the birth details."
-                editHref={editChartLink({ ...editValues, frame: null }, asteroids)}
+                editHref={editChartLink({ ...editValues, frame: null }, selection)}
             />
         );
     }
@@ -306,22 +309,22 @@ function ChartResultContent() {
         return (
             <ChartError
                 message="This link has an invalid lunar node setting. Choose Off, Mean, or True in the birth details."
-                editHref={editChartLink({ ...editValues, nodes: null }, asteroids)}
+                editHref={editChartLink({ ...editValues, nodes: null }, selection)}
             />
         );
     }
 
     return (
         <NatalChart
-            key={JSON.stringify([epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, nodes, asteroids])}
-            input={{ epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes: nodes ?? undefined, asteroids }}
-            historicalEditHref={"historical" in epoch ? editHref : undefined}
+            key={JSON.stringify([epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, nodes, selection])}
+            input={{ epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes: nodes ?? undefined, ...selection }}
+            editHref={editChartLink(editValues, selection)}
         />
     );
 }
 
-function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; historicalEditHref?: string }) {
-    const { epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids } = input;
+function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: string }) {
+    const { epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars } = input;
     const [load, setLoad] = useState<LoadState>({ status: "loading" });
     const [shareStatus, setShareStatus] = useState("");
 
@@ -336,9 +339,10 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                         ...("historical" in epoch
                             ? { historical: epoch.historical, deltaTModel: epoch.deltaTModel }
                             : { instant: epoch.instant }),
-                        latitude, longitude, houseSystem, zodiac, lunarNodes,
+                        latitude, longitude, houseSystem, zodiac, lunarNodes, includeSpeeds: true,
                         ...(eclipticFrame !== "standard" ? { eclipticFrame } : {}),
                         ...(asteroids.length ? { asteroids } : {}),
+                        ...(fixedStars.length ? { fixedStars } : {}),
                     }),
                     signal: controller.signal,
                 });
@@ -362,6 +366,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                     { ascendant: data.ascendant, midheaven: data.midheaven },
                     data.lunarNodes,
                     data.asteroids,
+                    data,
                 );
                 setLoad({ status: "ready", response: data, chart });
             } catch {
@@ -375,7 +380,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
         }
         void fetchChart();
         return () => controller.abort();
-    }, [epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids]);
+    }, [epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars]);
 
     const handleShare = async () => {
         try {
@@ -388,17 +393,6 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
 
     if (load.status === "loading") return <ChartLoading />;
     if (load.status === "error") {
-        const place = { lat: String(latitude), lon: String(longitude) };
-        const replayTime: Record<string, string> = "historical" in epoch ? {
-            historical: epoch.historical.dateTime, calendar: epoch.historical.calendar, scale: epoch.historical.scale,
-            ...(epoch.deltaTModel !== "de441-adjusted" ? { deltaT: epoch.deltaTModel } : {}),
-        } : { instant: epoch.instant, tz: epoch.timeZone };
-        const editTime: Record<string, string> = "historical" in epoch
-            ? replayTime : { date: localDateTime(epoch.instant, epoch.timeZone), tz: epoch.timeZone };
-        const editHref = editChartLink({
-            ...editTime, ...place, house: houseSystem, zodiac, nodes: lunarNodes ?? null,
-            frame: eclipticFrame === "standard" ? null : eclipticFrame,
-        }, asteroids);
         const alternatives = load.error.code === "house_unavailable"
             ? availableHouseAlternatives(houseSystem).map(({ id, label }) => ({
                 label: `Use ${label}`, href: chartResultLink(input, epoch, id),
@@ -420,6 +414,8 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
     const nodePlacements = chart.lunarNodes;
     const asteroidPlacements = chart.asteroids ?? [];
     const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
+    const starPlacements = chart.fixedStars ?? [];
+    const unavailableFixedStars = fixedStars.filter((name) => !starPlacements.some((star) => star.name === name));
 
     return (
         <div className="min-h-screen bg-black text-white p-4 md:p-12 overflow-y-auto">
@@ -459,11 +455,9 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                             </Link>
                         </div>
                         <p className="text-xs text-neutral-400 mt-1" role="status">{shareStatus}</p>
-                        {historicalEditHref && (
-                            <Link href={historicalEditHref} className="text-sm text-purple-300 hover:text-purple-200">
-                                Edit birth details
-                            </Link>
-                        )}
+                        <Link href={editHref} className="text-sm text-purple-300 hover:text-purple-200">
+                            Edit birth details
+                        </Link>
                     </div>
                 </header>
 
@@ -504,10 +498,10 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                         <div className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
                             <h2 className="text-xs font-bold uppercase tracking-widest text-neutral-500 mb-4">Aspects</h2>
                             <div className="space-y-3">
-                                {chart.aspects.map((a, i) => (
-                                    <div key={i} className="flex flex-col border-b border-white/5 last:border-0 pb-2 mb-2">
+                                {chart.aspects.map((a) => (
+                                    <div key={`${a.planet1}-${a.planet2}`} className="flex flex-col border-b border-white/5 last:border-0 pb-2 mb-2">
                                         <span className="font-bold text-pink-200">{a.planet1} {a.type} {a.planet2}</span>
-                                        <span className="text-xs text-neutral-400">{getAspectInterpretation(a.type)}</span>
+                                        <span className="text-xs text-neutral-400">Orb {a.orb.toFixed(2)}° · {getAspectInterpretation(a.type)}</span>
                                     </div>
                                 ))}
                             </div>
@@ -530,7 +524,14 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                                 <tbody className="divide-y divide-white/5">
                                     {chart.planets.map(p => (
                                         <tr key={p.name}>
-                                            <td className="py-2 text-neutral-300 font-medium">{p.name}</td>
+                                            <th scope="row" className="py-2 text-left text-neutral-300 font-medium">
+                                                {p.name}
+                                                {p.speed < 0 && (
+                                                    <span className="ml-1 text-purple-200" title="Retrograde">
+                                                        <span aria-hidden="true">℞</span><span className="sr-only"> retrograde</span>
+                                                    </span>
+                                                )}
+                                            </th>
                                             <td className="py-2 text-neutral-400">{p.sign}</td>
                                             <td className="py-2 text-neutral-500 text-right font-mono">{Math.floor(p.signDegree)}°</td>
                                             <td className="py-2 text-neutral-500 text-right">{p.house}</td>
@@ -615,6 +616,43 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                                 {unavailableAsteroids.length > 0 && (
                                     <p className="mt-3 text-sm text-neutral-400">
                                         Positions unavailable for {unavailableAsteroids.join(", ")} in this chart.
+                                    </p>
+                                )}
+                            </section>
+                        )}
+
+                        {fixedStars.length > 0 && (
+                            <section className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
+                                <h2 id="fixed-stars-heading" className="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-4">
+                                    Fixed stars
+                                </h2>
+                                {starPlacements.length > 0 && (
+                                    <table aria-labelledby="fixed-stars-heading" className="w-full text-sm">
+                                        <thead>
+                                            <tr className="text-left text-neutral-500 border-b border-white/10">
+                                                <th scope="col" className="pb-2">Star</th>
+                                                <th scope="col" className="pb-2">Sign</th>
+                                                <th scope="col" className="pb-2 text-right">Degree</th>
+                                                <th scope="col" className="pb-2 text-right">House</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-white/5">
+                                            {starPlacements.map(({ name, sign, signDegree, house }) => (
+                                                <tr key={name}>
+                                                    <th scope="row" className="py-2 text-left text-neutral-300 font-medium">{name}</th>
+                                                    <td className="py-2 text-neutral-400">{sign}</td>
+                                                    <td className="py-2 text-neutral-500 text-right font-mono">
+                                                        {(Math.floor(signDegree * 100) / 100).toFixed(2)}°
+                                                    </td>
+                                                    <td className="py-2 text-neutral-500 text-right">{house}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                )}
+                                {unavailableFixedStars.length > 0 && (
+                                    <p className="mt-3 text-sm text-neutral-400">
+                                        Positions unavailable for {unavailableFixedStars.join(", ")} in this chart.
                                     </p>
                                 )}
                             </section>

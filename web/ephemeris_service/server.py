@@ -26,6 +26,7 @@ from chart_ephemeris import (
 )
 from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
 from chart_ephemeris.engine import HouseSystem
+from chart_ephemeris.fixed_stars import load_fixed_star_catalog
 from chart_ephemeris.timescale import (
     DeltaTModel,
     JulianDateScale,
@@ -62,6 +63,9 @@ NATAL_SMALL_BODY_KERNEL_SHA256 = {
     **ASTEROID_KERNEL_SHA256,
     "Chiron": "2442d473e24d25b423141174db6d9af9a28a0d48ff7d1a4efc6320bea5efbe13",
 }
+NATAL_FIXED_STARS = (
+    "Regulus", "Aldebaran", "Antares", "Spica", "Sirius", "Fomalhaut", "Polaris", "Arcturus",
+)
 HOUSE_SYSTEMS = (
     "placidus",
     "equal",
@@ -234,6 +238,18 @@ def _requested_asteroids(payload: dict[str, object]) -> tuple[str, ...]:
             "invalid_asteroids",
             "Choose any of Ceres, Pallas, Juno, Vesta, and Chiron once each.",
         )
+    return tuple(names)
+
+
+def _requested_fixed_stars(payload: dict[str, object]) -> tuple[str, ...]:
+    names = payload.get("fixedStars", [])
+    if (
+        not isinstance(names, list)
+        or len(names) > len(NATAL_FIXED_STARS)
+        or any(not isinstance(name, str) or name not in NATAL_FIXED_STARS for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise _invalid("invalid_fixed_stars", "Choose supported fixed stars once each.")
     return tuple(names)
 
 
@@ -420,6 +436,8 @@ def _chart_snapshot(
     chart: ChartResult,
     lunar_nodes: Literal["mean", "true"] | None,
     requested_asteroids: tuple[str, ...],
+    requested_stars: tuple[str, ...],
+    include_speeds: bool,
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "longitudes": chart.planet_longitudes,
@@ -427,6 +445,8 @@ def _chart_snapshot(
         "ascendant": chart.ascendant,
         "midheaven": chart.midheaven,
     }
+    if include_speeds:
+        result["planetLongitudeSpeeds"] = chart.planet_longitude_speeds
     if lunar_nodes is not None:
         pair = chart.lunar_node_longitudes[lunar_nodes]
         result["lunarNodes"] = {
@@ -447,6 +467,11 @@ def _chart_snapshot(
             for name in requested_asteroids
             if name not in chart.asteroid_longitudes
         ]
+    if requested_stars:
+        result["fixedStarLongitudes"] = chart.fixed_star_longitudes
+        result["unavailableFixedStars"] = [
+            name for name in requested_stars if name not in chart.fixed_star_longitudes
+        ]
     return result
 
 
@@ -454,6 +479,8 @@ def calculate_chart(
     payload: dict[str, object],
     engine: Ephemeris,
     historical_engine: Ephemeris | None = None,
+    *,
+    available_fixed_stars: frozenset[str] = frozenset(),
 ) -> dict[str, object]:
     delta_t_model: DeltaTModel = HISTORICAL_DELTA_T_MODEL
     scale: JulianDateScale
@@ -519,6 +546,11 @@ def calculate_chart(
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
     requested_asteroids = _requested_asteroids(payload)
+    requested_stars = _requested_fixed_stars(payload)
+    fixed_stars = tuple(name for name in requested_stars if name in available_fixed_stars)
+    include_speeds = payload.get("includeSpeeds", False)
+    if not isinstance(include_speeds, bool):
+        raise _invalid("invalid_include_speeds", "Include speeds must be a boolean.")
     if historical is None:
         epoch = time_from_julian_date(
             jd, fraction, scale=scale, delta_t_model=delta_t_model
@@ -565,7 +597,8 @@ def calculate_chart(
                 ayanamsa=ayanamsa,
                 lunar_nodes=lunar_nodes,
                 asteroid_names=asteroid_names,
-                include_speeds=bool(asteroid_names),
+                fixed_stars=fixed_stars,
+                include_speeds=include_speeds or bool(asteroid_names),
                 skip_unavailable_asteroids=True,
             )
         except (
@@ -589,7 +622,7 @@ def calculate_chart(
         "houseSystem": house_system,
         "zodiac": zodiac_mode,
         "eclipticFrame": chart.ecliptic_frame,
-        **_chart_snapshot(chart, lunar_nodes, requested_asteroids),
+        **_chart_snapshot(chart, lunar_nodes, requested_asteroids, requested_stars, include_speeds),
         "moonFraction": chart.moon_fraction,
         "engineVersion": chart_ephemeris.__version__,
         "kernel": kernel,
@@ -597,6 +630,8 @@ def calculate_chart(
         "deltaTSeconds": chart.delta_t_seconds,
         "timePolicy": time_policy,
     }
+    if chart.fixed_star_longitudes:
+        result["fixedStarCatalogSha256"] = selected_engine.fixed_star_catalog_sha256
     if historical is not None:
 
         def alternative(
@@ -625,7 +660,9 @@ def calculate_chart(
                 "status": "calculated",
                 "deltaTSeconds": comparison.delta_t_seconds,
                 "ut1OffsetSeconds": ut1_offset,
-                **_chart_snapshot(comparison, lunar_nodes, requested_asteroids),
+                **_chart_snapshot(
+                    comparison, lunar_nodes, requested_asteroids, requested_stars, include_speeds
+                ),
             }
 
         convention = historical["scale"]
@@ -875,10 +912,13 @@ class NatalServer(ThreadingHTTPServer):
         engine: Ephemeris,
         historical_engine: Ephemeris | None = None,
         halley_kernel: HalleyKernel | None = None,
+        *,
+        available_fixed_stars: frozenset[str] = frozenset(),
     ):
         self.engine = engine
         self.historical_engine = historical_engine
         self.halley_kernel = halley_kernel
+        self.available_fixed_stars = available_fixed_stars
         self.chart_lock = Lock()
         super().__init__(address, NatalHandler)
 
@@ -954,7 +994,10 @@ class NatalHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with self.server.chart_lock:
                     result = calculate_chart(
-                        payload, self.server.engine, self.server.historical_engine
+                        payload,
+                        self.server.engine,
+                        self.server.historical_engine,
+                        available_fixed_stars=self.server.available_fixed_stars,
                     )
             elif self.path == "/asteroid-positions":
                 payload = self._read_json()
@@ -1033,10 +1076,17 @@ def main() -> None:
     asteroid_paths = _asteroid_kernel_paths(
         os.environ.get("CHART_EPHEMERIS_ASTEROID_DIR")
     )
+    star_catalog_path = os.environ.get("CHART_EPHEMERIS_FIXED_STAR_CATALOG") or None
+    try:
+        stars, star_catalog_sha256 = load_fixed_star_catalog(star_catalog_path)
+    except ValueError as exc:
+        raise SystemExit(f"Invalid CHART_EPHEMERIS_FIXED_STAR_CATALOG: {exc}") from exc
     with ExitStack() as resources:
         engine = resources.enter_context(
-            Ephemeris(kernel, asteroid_kernels=asteroid_paths)
+            Ephemeris(kernel, asteroid_kernels=asteroid_paths, fixed_star_catalog=star_catalog_path)
         )
+        if engine.fixed_star_catalog_sha256 != star_catalog_sha256:
+            raise SystemExit("The fixed-star catalog changed while the service was starting.")
         if engine.kernel_sha256 != DE440_SHA256:
             raise SystemExit("The JPL kernel does not match the pinned DE440 SHA-256.")
         for name, digest in engine.asteroid_kernel_sha256.items():
@@ -1049,14 +1099,19 @@ def main() -> None:
             setting, path, profile = configuration
             try:
                 historical_engine = resources.enter_context(
-                    Ephemeris(path, kernel_profile=profile)
+                    Ephemeris(path, kernel_profile=profile, fixed_star_catalog=star_catalog_path)
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 raise SystemExit(
                     f"Set {setting} to the pinned {profile} DE441 BSP file."
                 ) from exc
+            if historical_engine.fixed_star_catalog_sha256 != star_catalog_sha256:
+                raise SystemExit("The fixed-star catalog changed while the service was starting.")
         halley_kernel = resources.enter_context(open_halley_kernel())
-        with NatalServer((host, port), engine, historical_engine, halley_kernel) as server:
+        with NatalServer(
+            (host, port), engine, historical_engine, halley_kernel,
+            available_fixed_stars=frozenset(stars),
+        ) as server:
             print(
                 f"Natal chart service listening on {host}:{server.server_port}",
                 flush=True,

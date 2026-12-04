@@ -1,7 +1,8 @@
 import { normalizeDegrees, radToDeg, degToRad, getLST, toJulianDay } from "./time";
 import { getAllPlanetsEci, type PlanetName } from "./ephemeris";
-import type { NatalLunarNodes } from "./natalChart";
+import type { NatalChartResponse, NatalLunarNodes } from "./natalChart";
 import { NATAL_SMALL_BODY_NAMES, type NatalSmallBodyName, type NatalSmallBodyPositions } from "./asteroids";
+import { FIXED_STAR_NAMES, type FixedStarName } from "./fixedStars";
 
 export const ZODIAC_SIGNS = [
     "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
@@ -43,9 +44,20 @@ export interface ChartResult {
         south: ChartPosition;
     };
     asteroids?: (ChartPosition & { name: NatalSmallBodyName; speed: number })[];
+    fixedStars?: (ChartPosition & { name: FixedStarName })[];
 }
 
 type ChartPosition = Pick<PlanetData, "lon" | "sign" | "signDegree" | "house">;
+type NatalAspectPositions = Pick<NatalChartResponse, "planetLongitudeSpeeds" | "fixedStarLongitudes">;
+
+const LIVE_ASPECT_PLANETS = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"] as const;
+const MAJOR_ASPECTS: readonly { type: AspectData["type"]; angle: number; orb: number }[] = [
+    { type: "Conjunction", angle: 0, orb: 8 },
+    { type: "Opposition", angle: 180, orb: 8 },
+    { type: "Square", angle: 90, orb: 7 },
+    { type: "Trine", angle: 120, orb: 7 },
+    { type: "Sextile", angle: 60, orb: 5 },
+];
 
 // Obliquity of the ecliptic (J2000 approx)
 const EPSILON = 23.4392911;
@@ -151,29 +163,23 @@ function normalizeChartDegrees(degree: number): number {
     return normalized === 0 || normalized === 360 ? 0 : normalized;
 }
 
-function getAspect(lon1: number, lon2: number): AspectData | null {
-    let diff = Math.abs(lon1 - lon2);
-    if (diff > 180) diff = 360 - diff;
-
-    const aspects: { type: AspectData['type'], angle: number, orb: number }[] = [
-        { type: "Conjunction", angle: 0, orb: 8 },
-        { type: "Opposition", angle: 180, orb: 8 },
-        { type: "Square", angle: 90, orb: 7 },
-        { type: "Trine", angle: 120, orb: 7 },
-        { type: "Sextile", angle: 60, orb: 5 },
-    ];
-
-    for (const asp of aspects) {
-        if (Math.abs(diff - asp.angle) <= asp.orb) {
-            return {
-                planet1: "",
-                planet2: "",
-                type: asp.type,
-                orb: Math.abs(diff - asp.angle)
-            };
+function getAspects(points: readonly { name: string; lon: number }[]): AspectData[] {
+    const aspects: AspectData[] = [];
+    for (const [index, first] of points.entries()) {
+        for (let next = index + 1; next < points.length; next++) {
+            const second = points[next];
+            const difference = Math.abs(first.lon - second.lon);
+            const separation = Math.min(difference, 360 - difference);
+            const match = MAJOR_ASPECTS.find(({ angle, orb }) => Math.abs(separation - angle) <= orb);
+            if (match) {
+                aspects.push({
+                    planet1: first.name, planet2: second.name, type: match.type,
+                    orb: Math.abs(separation - match.angle),
+                });
+            }
         }
     }
-    return null;
+    return aspects.sort((a, b) => a.orb - b.orb);
 }
 
 export function computeChart(input: { date: Date; lat: number; lon: number }): ChartResult {
@@ -195,6 +201,7 @@ export function chartFromPositions(
     angles?: Pick<ChartResult, "ascendant" | "midheaven">,
     lunarNodes?: NatalLunarNodes,
     asteroids?: NatalSmallBodyPositions,
+    natal?: NatalAspectPositions,
 ): ChartResult {
     if (cusps.length !== 12) {
         throw new RangeError("A chart requires twelve house cusps.");
@@ -203,10 +210,6 @@ export function chartFromPositions(
         const degree = normalizeChartDegrees(cusp);
         return { number: index + 1, degree, sign: getZodiacSign(degree).sign };
     });
-    const planetPositions = Object.entries(longitudes).map(
-        ([name, degree]) => [name, normalizeChartDegrees(degree)] as const,
-    );
-
     let increases = 0;
     let decreases = 0;
     for (let i = 0; i < houses.length; i++) {
@@ -240,38 +243,20 @@ export function chartFromPositions(
         return { lon, sign: zodiac.sign, signDegree: zodiac.degree, house: houseFor(lon) };
     }
 
-    const planetData = planetPositions.map(([name, lon]): PlanetData => ({
-        name,
-        ...projectPosition(lon),
-        lat: 0,
-        speed: 0,
-    }));
-
-    // 4. Aspects
-    const aspects: AspectData[] = [];
-    const normalizedLongitudes = Object.fromEntries(planetPositions);
-    // Main planets: Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn
-    const relevant = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"] as const;
-    for (let i = 0; i < relevant.length; i++) {
-        for (let j = i + 1; j < relevant.length; j++) {
-            const p1 = relevant[i];
-            const p2 = relevant[j];
-            const asp = getAspect(normalizedLongitudes[p1], normalizedLongitudes[p2]);
-            if (asp) {
-                asp.planet1 = p1;
-                asp.planet2 = p2;
-                aspects.push(asp);
-            }
-        }
-    }
-
-    // Sort aspects by orb (tightest first)
-    aspects.sort((a, b) => a.orb - b.orb);
-
+    const speeds: Readonly<Partial<Record<string, number>>> | undefined = natal?.planetLongitudeSpeeds;
+    const planets = Object.entries(longitudes).map(([name, longitude]): PlanetData => {
+        const speed = speeds?.[name] ?? 0;
+        return {
+            name,
+            ...projectPosition(normalizeChartDegrees(longitude)),
+            lat: 0,
+            speed: Number.isFinite(speed) ? speed : 0,
+        };
+    });
     const chart: ChartResult = {
-        planets: planetData,
+        planets,
         houses,
-        aspects,
+        aspects: [],
         ascendant: angles ? normalizeChartDegrees(angles.ascendant) : houses[0].degree,
         midheaven: angles ? normalizeChartDegrees(angles.midheaven) : houses[9].degree
     };
@@ -288,6 +273,31 @@ export function chartFromPositions(
             if (!position) return [];
             return [{ name, speed: position.speed, ...projectPosition(normalizeChartDegrees(position.longitude)) }];
         });
+    }
+    if (natal) {
+        chart.fixedStars = FIXED_STAR_NAMES.flatMap((name) => {
+            const longitude = natal.fixedStarLongitudes?.[name];
+            if (longitude === undefined || !Number.isFinite(longitude)) return [];
+            return [{ name, ...projectPosition(normalizeChartDegrees(longitude)) }];
+        });
+        const points = [
+            ...planets,
+            ...(chart.asteroids ?? []),
+            ...chart.fixedStars,
+            { name: "Ascendant", lon: chart.ascendant },
+            { name: "Midheaven", lon: chart.midheaven },
+        ];
+        if (chart.lunarNodes) {
+            points.push(
+                { name: "North Node", lon: chart.lunarNodes.north.lon },
+                { name: "South Node", lon: chart.lunarNodes.south.lon },
+            );
+        }
+        chart.aspects = getAspects(points);
+    } else {
+        chart.aspects = getAspects(LIVE_ASPECT_PLANETS.map((name) => ({
+            name, lon: normalizeChartDegrees(longitudes[name]),
+        })));
     }
     return chart;
 }

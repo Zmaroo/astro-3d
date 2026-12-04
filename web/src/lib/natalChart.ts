@@ -1,5 +1,17 @@
 import type { PlanetName } from "./ephemeris";
-import type { NatalSmallBodyName, NatalSmallBodyPositions } from "./asteroids";
+import { appendAsteroids, type NatalSmallBodyName, type NatalSmallBodyPositions } from "./asteroids";
+import type { FixedStarLongitudes, FixedStarName } from "./fixedStars";
+
+export interface NatalPointSelection {
+    asteroids: readonly NatalSmallBodyName[];
+    fixedStars: readonly FixedStarName[];
+}
+
+export function appendNatalPoints(query: URLSearchParams, selection: NatalPointSelection) {
+    appendAsteroids(query, selection.asteroids);
+    for (const name of selection.fixedStars) query.append("fixedStar", name);
+    return query;
+}
 
 export const HOUSE_SYSTEMS = [
     { id: "placidus", label: "Placidus" },
@@ -118,6 +130,7 @@ interface NatalChartFields {
     zodiac: ZodiacMode;
     eclipticFrame: EclipticFrame;
     longitudes: Record<PlanetName | "Pluto", number>;
+    planetLongitudeSpeeds?: Partial<Record<PlanetName | "Pluto", number>>;
     houseCusps: number[];
     ascendant: number;
     midheaven: number;
@@ -125,6 +138,8 @@ interface NatalChartFields {
     lunarNodes?: NatalLunarNodes;
     asteroids?: NatalSmallBodyPositions;
     unavailableAsteroids?: NatalSmallBodyName[];
+    fixedStarLongitudes?: FixedStarLongitudes;
+    unavailableFixedStars?: FixedStarName[];
     engineVersion: string;
     kernel: { name: "DE440" | "DE441"; sha256: string; profile?: "de441-historical" | "de441-2000-bce" };
     deltaTSeconds: number;
@@ -135,7 +150,8 @@ export type HistoricalTimingAlternative = {
     deltaTModel: HistoricalDeltaTModel;
 } & (
     | ({ status: "calculated"; ut1OffsetSeconds: number } & Pick<NatalChartFields,
-        "deltaTSeconds" | "ascendant" | "midheaven" | "longitudes" | "houseCusps" | "lunarNodes" | "asteroids" | "unavailableAsteroids"
+        "deltaTSeconds" | "ascendant" | "midheaven" | "longitudes" | "houseCusps" | "lunarNodes" | "asteroids"
+        | "unavailableAsteroids" | "planetLongitudeSpeeds" | "fixedStarLongitudes" | "unavailableFixedStars"
     >)
     | { status: "unavailable"; code: string; message: string }
 );

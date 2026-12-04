@@ -4,9 +4,10 @@ import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
+import { NATAL_SMALL_BODY_NAMES, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
+import { FIXED_STAR_NAMES, selectedFixedStarNames, type FixedStarName } from "@/lib/fixedStars";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, appendNatalPoints, isEclipticFrame, isHistoricalCalendar,
     isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
@@ -50,6 +51,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
         isLunarNodeModel(requestedNodes) ? requestedNodes : "",
     );
     const [asteroids, setAsteroids] = useState<NatalSmallBodyName[]>(() => selectedAsteroidNames(params));
+    const [fixedStars, setFixedStars] = useState<FixedStarName[]>(() => selectedFixedStarNames(params));
     const [timeZones, setTimeZones] = useState(["UTC"]);
     const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
     const [occurrence, setOccurrence] = useState<TimeOccurrence>();
@@ -85,7 +87,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 if (eclipticFrame !== "standard") query.set("frame", eclipticFrame);
                 if (deltaTModel !== "de441-adjusted") query.set("deltaT", deltaTModel);
             }
-            router.push(`/chart/result?${appendAsteroids(query, asteroids)}`);
+            router.push(`/chart/result?${appendNatalPoints(query, { asteroids, fixedStars })}`);
         }
 
         if (isHistorical) {
@@ -443,6 +445,30 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                     onChange={(event) => {
                                         const { checked } = event.target;
                                         setAsteroids((selected) => NATAL_SMALL_BODY_NAMES.filter(
+                                            (candidate) => candidate === name ? checked : selected.includes(candidate),
+                                        ));
+                                    }}
+                                    className="accent-purple-500"
+                                />
+                                {name}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+
+                <fieldset>
+                    <legend className={labelClass}>Fixed stars (optional)</legend>
+                    <div className="grid grid-cols-2 gap-2">
+                        {FIXED_STAR_NAMES.map((name) => (
+                            <label key={name} className="flex cursor-pointer items-center gap-2 rounded border border-neutral-700 bg-black px-3 py-2 text-sm">
+                                <input
+                                    type="checkbox"
+                                    name="fixedStar"
+                                    value={name}
+                                    checked={fixedStars.includes(name)}
+                                    onChange={(event) => {
+                                        const { checked } = event.target;
+                                        setFixedStars((selected) => FIXED_STAR_NAMES.filter(
                                             (candidate) => candidate === name ? checked : selected.includes(candidate),
                                         ));
                                     }}
