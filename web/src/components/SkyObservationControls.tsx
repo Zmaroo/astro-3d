@@ -217,7 +217,7 @@ export function SkyObservationControls({
                                     type="button"
                                     key={visit.id}
                                     onClick={() => onJumpToHalley(visit.id)}
-                                    title={`${visit.title}, ${visit.dateLabel} UTC`}
+                                    title={`${visit.title}, ${visit.dateLabel}`}
                                     className={`${BROWSE_BUTTON} border-cyan-200/35 text-cyan-100 hover:bg-cyan-950`}
                                 >
                                     {visit.label}
