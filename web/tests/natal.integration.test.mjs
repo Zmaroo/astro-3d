@@ -67,7 +67,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.28.0");
+    assert.equal(wholeSign.response.engineVersion, "0.29.0");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.positionMode, "apparent");
     assert.equal(wholeSign.response.observer, "geocentric");
@@ -107,6 +107,30 @@ test("Natal observer and position settings change lunar longitude and preserve h
     }
     assert.ok(Math.abs(apparent.response.longitudes.Moon - geocentric.response.longitudes.Moon) > 0.4);
     assert.ok(Math.abs(apparent.response.longitudes.Moon - geometric.response.longitudes.Moon) > 1e-4);
+});
+
+test("Natal charts opt into each Lilith variant as a separate geocentric point", async () => {
+    const input = { instant, ...denver, houseSystem: "alcabitius" };
+    const trueLilith = "true-black-moon-lilith";
+    const interpolatedLilith = "interpolated-black-moon-lilith";
+    const [plain, trueOnly, both] = await Promise.all([
+        natalRequest("chart", input),
+        natalRequest("chart", { ...input, derivedPoints: [trueLilith] }),
+        natalRequest("chart", {
+            ...input, derivedPoints: [trueLilith, interpolatedLilith],
+            positionMode: "geometric", observer: "topocentric", elevationM: 1609,
+        }),
+    ]);
+    for (const chart of [plain, trueOnly, both]) {
+        assert.equal(chart.status, 200, JSON.stringify(chart.response));
+    }
+    assert.equal(Object.hasOwn(plain.response, "derivedPointLongitudes"), false);
+    assert.deepEqual(Object.keys(trueOnly.response.derivedPointLongitudes), [trueLilith]);
+    const longitudes = both.response.derivedPointLongitudes;
+    assert.equal(longitudes[trueLilith], trueOnly.response.derivedPointLongitudes[trueLilith]);
+    assert.ok(Number.isFinite(longitudes[trueLilith]));
+    assert.ok(Number.isFinite(longitudes[interpolatedLilith]));
+    assert.notEqual(longitudes[trueLilith], longitudes[interpolatedLilith]);
 });
 
 test("The added house systems calculate distinct cusps for the same natal chart", async () => {

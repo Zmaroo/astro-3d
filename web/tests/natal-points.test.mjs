@@ -105,9 +105,12 @@ test("Calculated points use chart houses and aspects, and skip an undefined Vert
 
 test("Calculated point links preserve known IDs without duplicates", () => {
     const selected = selectedDerivedPoints(new URLSearchParams(
-        "derivedPoint=vertex&derivedPoint=part-of-fortune&derivedPoint=unknown&derivedPoint=vertex&derivedPoint=mean-black-moon-lilith",
+        "derivedPoint=vertex&derivedPoint=part-of-fortune&derivedPoint=unknown&derivedPoint=vertex"
+        + "&derivedPoint=mean-black-moon-lilith&derivedPoint=true-black-moon-lilith&derivedPoint=interpolated-black-moon-lilith",
     ));
-    assert.deepEqual(selected, ["mean-black-moon-lilith", "vertex", "part-of-fortune"]);
+    assert.deepEqual(selected, [
+        "mean-black-moon-lilith", "true-black-moon-lilith", "interpolated-black-moon-lilith", "vertex", "part-of-fortune",
+    ]);
     const query = appendNatalPoints(new URLSearchParams({ nodes: "true" }), {
         asteroids: [], fixedStars: ["Spica"], derivedPoints: selected,
     });
@@ -118,13 +121,32 @@ test("Calculated point links preserve known IDs without duplicates", () => {
     assert.deepEqual(selectedDerivedPoints(new URLSearchParams()), []);
 });
 
+test("True and interpolated Lilith keep separate chart positions and aspect labels", () => {
+    const chart = chartFromPositions(longitudes, cusps, undefined, undefined, undefined, {
+        derivedPointLongitudes: { "true-black-moon-lilith": 1, "interpolated-black-moon-lilith": 59 },
+    });
+    assert.deepEqual(chart.derivedPoints.map(({ id, name, house }) => ({ id, name, house })), [
+        { id: "true-black-moon-lilith", name: "True Black Moon Lilith", house: 1 },
+        { id: "interpolated-black-moon-lilith", name: "Interpolated Black Moon Lilith", house: 2 },
+    ]);
+    assert.ok(chart.aspects.some(({ planet1, planet2, type }) =>
+        [planet1, planet2].includes("True Black Moon Lilith") && type === "Conjunction",
+    ));
+    assert.ok(chart.aspects.some(({ planet1, planet2, type }) =>
+        [planet1, planet2].includes("Interpolated Black Moon Lilith") && type === "Sextile",
+    ));
+});
+
 test("A comparison keeps the exact historical settings and selected points when returning to the chart", () => {
     const query = new URLSearchParams({
         historical: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent", deltaT: "ancient-compatibility",
         lat: "39", lon: "30", zodiac: "lahiri", frame: "vondrak", house: "alcabitius", nodes: "true",
         position: "geometric", observer: "topocentric", elevation: "-37.5",
-        fixedStar: "Regulus", asteroid: "Ceres", derivedPoint: "vertex",
+        fixedStar: "Regulus", asteroid: "Ceres",
     });
+    query.append("derivedPoint", "true-black-moon-lilith");
+    query.append("derivedPoint", "interpolated-black-moon-lilith");
+    query.append("derivedPoint", "vertex");
     const { input, editHref } = readNatalChartLink(query);
     assert.equal(input.houseSystem, "alcabitius");
     const editor = new URL(editHref, "http://localhost");
