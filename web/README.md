@@ -72,6 +72,12 @@ The scene uses DE440 for the Sun, Moon, and seven planets from Mercury through N
 
 The browser caches overlapping five-day windows sampled every 30 minutes. It interpolates in AU before applying the scene's display scale. All nine bodies use the browser calculation together until a complete engine window covers the simulation time. [Interpolation benchmark](https://github.com/Zmaroo/chart-ephemeris/blob/main/ephemeris-provenance/README.md#batched-geometric-states-for-animation)
 
+## Natal fixed stars and retrograde motion
+
+Select any of eight optional bright stars on the natal chart form. Set `CHART_EPHEMERIS_FIXED_STAR_CATALOG` to a local Chart Ephemeris JSON catalog before starting the Python service. Use the catalog path with both modern and historical kernel settings for the full chart date range. The source ledger lists the accepted names, how to reproduce the local research catalog, and the terms for its astrometry. [Fixed-star catalog setup and provenance](NATAL_FIXED_STAR_SOURCES.md)
+
+The natal API reads selections from `fixedStars` and returns `fixedStarLongitudes` in the chart’s chosen zodiac and frame. It lists requested stars missing from the local catalog in `unavailableFixedStars`. Whole charts remain available without a catalog. The natal form requests `includeSpeeds: true` to receive `planetLongitudeSpeeds` in degrees per TT day. A negative rate marks retrograde motion for the chart’s selected zodiac and frame. Asteroid rates continue to be returned with their positions.
+
 ## Asteroids
 
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)

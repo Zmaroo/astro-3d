@@ -32,6 +32,7 @@ function housePlacements(chart: ChartResult) {
         placements.set("South Node", chart.lunarNodes.south.house);
     }
     for (const { name, house } of chart.asteroids ?? []) placements.set(name, house);
+    for (const { name, house } of chart.fixedStars ?? []) placements.set(name, house);
     return placements;
 }
 

@@ -25,7 +25,7 @@ export const INTERPRETATIONS = {
         Neptune: "Dreams, intuition, and illusion."
     },
     aspects: {
-        Conjunction: "merged energies, intensifying both planets.",
+        Conjunction: "a blending of the two placements’ influences.",
         Opposition: "a need for balance between opposing forces.",
         Square: "tension and challenge that drives action.",
         Trine: "harmonious flow and natural talent.",

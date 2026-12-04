@@ -10,6 +10,7 @@ from importlib.util import find_spec
 from itertools import product
 from math import atan2, cos, degrees, dist, isfinite, radians, sin
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from typing import ClassVar
 from unittest import TestCase, skipUnless
@@ -18,6 +19,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
+from chart_ephemeris.fixed_stars import load_fixed_star_catalog
 from chart_ephemeris.timescale import time_from_julian_date, time_from_ut1
 from ephemeris_service.halley import open_halley_kernel
 from ephemeris_service.server import (
@@ -132,24 +134,33 @@ class RunningChartServiceTest(TestCase):
     historical_kernel: str | None = None
     historical_profile = DE441_PROFILE
     halley_kernel = None
+    fixed_star_catalog: Path | None = None
 
     @classmethod
     def setUpClass(cls):
         cls.engine = cls.enterClassContext(
             Ephemeris(
-                os.environ["CHART_EPHEMERIS_KERNEL"], asteroid_kernels=cls.asteroid_paths
+                os.environ["CHART_EPHEMERIS_KERNEL"],
+                asteroid_kernels=cls.asteroid_paths,
+                fixed_star_catalog=cls.fixed_star_catalog,
             )
         )
         cls.historical_engine = (
             cls.enterClassContext(
-                Ephemeris(cls.historical_kernel, kernel_profile=cls.historical_profile)
+                Ephemeris(
+                    cls.historical_kernel,
+                    kernel_profile=cls.historical_profile,
+                    fixed_star_catalog=cls.fixed_star_catalog,
+                )
             )
             if cls.historical_kernel is not None
             else None
         )
-        cls.server = cls.enterClassContext(
-            NatalServer(("127.0.0.1", 0), cls.engine, cls.historical_engine, cls.halley_kernel)
-        )
+        stars, _ = load_fixed_star_catalog(cls.fixed_star_catalog)
+        cls.server = cls.enterClassContext(NatalServer(
+            ("127.0.0.1", 0), cls.engine, cls.historical_engine, cls.halley_kernel,
+            available_fixed_stars=frozenset(stars),
+        ))
         thread = Thread(target=cls.server.serve_forever)
         thread.start()
         cls.addClassCleanup(thread.join)
@@ -198,8 +209,57 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(len(chart["houseCusps"]), 12)
         self.assertNotIn("lunarNodes", chart)
         self.assertNotIn("asteroids", chart)
+        self.assertNotIn("planetLongitudeSpeeds", chart)
+        self.assertNotIn("fixedStarLongitudes", chart)
         self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
         self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
+
+    def test_longitude_speeds_are_opt_in_and_use_the_selected_zodiac(self):
+        instant = "2024-04-12T12:00:00Z"
+        payload = {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+            "zodiac": "lahiri",
+        }
+        status, chart = self._post("chart", {**payload, "includeSpeeds": True})
+        self.assertEqual(status, HTTPStatus.OK)
+        rates = chart.pop("planetLongitudeSpeeds")
+        self.assertLess(rates["Mercury"], 0)
+        self.assertGreater(rates["Moon"], 0)
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        reference = self.engine.calculate_julian_date(
+            float(epoch.whole), 40.7, -105.1,
+            scale="tt", fraction=float(epoch.tt_fraction), house_system="whole-sign",
+            zodiac="sidereal", ayanamsa="lahiri", include_speeds=True,
+        )
+        self.assertEqual(rates, reference.planet_longitude_speeds)
+        self.assertEqual(self._post("chart", payload), (status, chart))
+
+    def test_missing_fixed_star_catalog_leaves_the_chart_available(self):
+        payload = {
+            "instant": "2000-01-15T19:00:00Z",
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+        }
+        status, chart = self._post("chart", {**payload, "fixedStars": ["Polaris", "Spica"]})
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(chart.pop("fixedStarLongitudes"), {})
+        self.assertEqual(chart.pop("unavailableFixedStars"), ["Polaris", "Spica"])
+        self.assertEqual(self._post("chart", payload), (status, chart))
+
+        for parameters, code in (
+            ({"fixedStars": ["Regulus", "Regulus"]}, "invalid_fixed_stars"),
+            ({"fixedStars": ["Betelgeuse"]}, "invalid_fixed_stars"),
+            ({"fixedStars": [{}]}, "invalid_fixed_stars"),
+            ({"includeSpeeds": 1}, "invalid_include_speeds"),
+        ):
+            with self.subTest(parameters=parameters):
+                status, error = self._post("chart", {**payload, **parameters})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], code)
 
     def test_zodiac_modes_and_illumination_match_the_engine(self):
         instant = "2000-01-15T19:00:00Z"
@@ -546,6 +606,46 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, error = self._post("scene-positions", {**payload, **invalid})
                 self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
                 self.assertEqual(error["code"], code)
+
+
+class ConfiguredFixedStarServiceTest(RunningChartServiceTest):
+    @classmethod
+    def setUpClass(cls):
+        directory = cls.enterClassContext(TemporaryDirectory())
+        cls.fixed_star_catalog = Path(directory) / "stars.json"
+        # Synthetic astrometry under a supported name so no catalog is required in CI.
+        cls.fixed_star_catalog.write_text(json.dumps({
+            "Regulus": {
+                "ra_degrees": 150, "dec_degrees": 14, "parallax_mas": 44,
+                "ra_mas_per_year": -70, "dec_mas_per_year": 3, "epoch_jd": 2451545,
+            },
+        }), encoding="utf-8")
+        super().setUpClass()
+
+    def test_only_selected_configured_stars_are_calculated(self):
+        instant = "2000-01-15T19:00:00Z"
+        status, chart = self._post("chart", {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+            "zodiac": "lahiri",
+            "eclipticFrame": "vondrak",
+            "fixedStars": ["Polaris", "Regulus"],
+            "includeSpeeds": True,
+        })
+        self.assertEqual(status, HTTPStatus.OK)
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        reference = self.engine.calculate_julian_date(
+            float(epoch.whole), 40.7, -105.1,
+            scale="tt", fraction=float(epoch.tt_fraction), house_system="whole-sign",
+            zodiac="sidereal", ayanamsa="lahiri", ecliptic_frame="vondrak",
+            fixed_stars=("Regulus",),
+        )
+        self.assertEqual(chart["fixedStarLongitudes"], reference.fixed_star_longitudes)
+        self.assertEqual(chart["unavailableFixedStars"], ["Polaris"])
+        self.assertEqual(chart["fixedStarCatalogSha256"], self.engine.fixed_star_catalog_sha256)
+        self.assertEqual(chart["planetLongitudeSpeeds"].keys(), chart["longitudes"].keys())
 
 
 @skipUnless(find_spec("spiceypy"), "Install the existing asteroid extra to test the Halley SPK.")
