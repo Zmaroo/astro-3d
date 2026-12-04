@@ -67,7 +67,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.27.0");
+    assert.equal(wholeSign.response.engineVersion, "0.28.0");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.kernel.name, "DE440");
     assert.equal(wholeSign.response.deltaTModel, "default");
@@ -86,7 +86,7 @@ test("Natal charts return engine axes and the requested house system", async () 
 test("The added house systems calculate distinct cusps for the same natal chart", async () => {
     const input = { instant, ...denver, zodiac: "lahiri" };
     const charts = {};
-    for (const houseSystem of ["equal-mc", "vehlow", "porphyry", "sripati"]) {
+    for (const houseSystem of ["equal-mc", "vehlow", "porphyry", "sripati", "alcabitius"]) {
         const chart = await natalRequest("chart", { ...input, houseSystem });
         assert.equal(chart.status, 200, JSON.stringify(chart.response));
         assert.equal(chart.response.houseSystem, houseSystem);
@@ -99,7 +99,11 @@ test("The added house systems calculate distinct cusps for the same natal chart"
     assert.ok(Math.abs(equalMc.houseCusps[9] - equalMc.midheaven) < 1e-9);
     assert.ok(Math.abs((charts.vehlow.ascendant - charts.vehlow.houseCusps[0] + 360) % 360 - 15) < 1e-9);
     assert.notDeepEqual(charts.sripati.houseCusps, charts.porphyry.houseCusps);
-    for (const houseSystem of ["vehlow", "porphyry", "sripati"]) {
+    const alcabitius = charts.alcabitius;
+    assert.ok(Math.abs(alcabitius.houseCusps[0] - alcabitius.ascendant) < 1e-9);
+    assert.ok(Math.abs(alcabitius.houseCusps[9] - alcabitius.midheaven) < 1e-9);
+    assert.notDeepEqual(alcabitius.houseCusps, charts.porphyry.houseCusps);
+    for (const houseSystem of ["vehlow", "porphyry", "sripati", "alcabitius"]) {
         assert.deepEqual(charts[houseSystem].longitudes, equalMc.longitudes);
     }
 });
@@ -283,6 +287,22 @@ test("An unavailable polar house system returns an explicit error", async () => 
     assert.equal(chart.response.code, "house_unavailable");
 });
 
+test("Alcabitius calculates at high latitude and reports unavailable at the geographic poles", async () => {
+    const input = { instant: "2055-05-11T04:00:07.807941Z", longitude: 0, houseSystem: "alcabitius" };
+    const chart = await natalRequest("chart", { ...input, latitude: 80 });
+    assert.equal(chart.status, 200, JSON.stringify(chart.response));
+    const { houseSystem, ascendant, midheaven, houseCusps } = chart.response;
+    assert.equal(houseSystem, "alcabitius");
+    assert.equal(houseCusps.length, 12);
+    assert.equal(houseCusps[0], ascendant);
+    assert.equal(houseCusps[9], midheaven);
+    for (const latitude of [-90, 90]) {
+        const pole = await natalRequest("chart", { ...input, latitude });
+        assert.equal(pole.status, 422);
+        assert.equal(pole.response.code, "house_unavailable");
+    }
+});
+
 test("Historical calendars route BCE and pre-1550 charts through the pinned DE441 profile", async () => {
     const input = {
         latitude: 39,
@@ -442,6 +462,18 @@ test("Charts at 2000 BCE preserve independent frame and Earth rotation choices",
     }
     assert.equal(baseline.status, 200);
     assert.equal(baseline.response.deltaTModel, "de441-adjusted");
+    const alcabitius = await natalRequest("chart", {
+        ...input,
+        houseSystem: "alcabitius",
+        eclipticFrame: "vondrak",
+        deltaTModel: "ancient-compatibility",
+    });
+    assert.equal(alcabitius.status, 200, JSON.stringify(alcabitius.response));
+    assert.equal(alcabitius.response.houseSystem, "alcabitius");
+    assert.equal(alcabitius.response.kernel.profile, "de441-2000-bce");
+    assert.equal(alcabitius.response.eclipticFrame, "vondrak");
+    assert.equal(alcabitius.response.deltaTModel, "ancient-compatibility");
+    assert.equal(alcabitius.response.houseCusps.length, 12);
     for (const eclipticFrame of ["standard", "vondrak"]) {
         const [adjusted, compatible] = await Promise.all([
             natalRequest("chart", { ...input, eclipticFrame, deltaTModel: "de441-adjusted" }),

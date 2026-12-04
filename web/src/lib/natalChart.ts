@@ -24,6 +24,7 @@ export const HOUSE_SYSTEMS = [
     { id: "whole-sign", label: "Whole Sign" },
     { id: "porphyry", label: "Porphyry" },
     { id: "sripati", label: "Sripati" },
+    { id: "alcabitius", label: "Alcabitius" },
     { id: "koch", label: "Koch" },
     { id: "regiomontanus", label: "Regiomontanus" },
     { id: "campanus", label: "Campanus" },
