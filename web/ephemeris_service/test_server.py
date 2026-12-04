@@ -202,7 +202,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.27.0")
+        self.assertEqual(chart["engineVersion"], "0.28.0")
         self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
         self.assertEqual(chart["deltaTModel"], "default")

@@ -121,10 +121,11 @@ test("Calculated point links preserve known IDs without duplicates", () => {
 test("A comparison keeps the exact historical settings and selected points when returning to the chart", () => {
     const query = new URLSearchParams({
         historical: "-0584-05-28T12:00", calendar: "julian", scale: "local-apparent", deltaT: "ancient-compatibility",
-        lat: "39", lon: "30", zodiac: "lahiri", frame: "vondrak", house: "placidus", nodes: "true",
+        lat: "39", lon: "30", zodiac: "lahiri", frame: "vondrak", house: "alcabitius", nodes: "true",
         fixedStar: "Regulus", asteroid: "Ceres", derivedPoint: "vertex",
     });
     const { input } = readNatalChartLink(query);
+    assert.equal(input.houseSystem, "alcabitius");
     const compare = new URL(houseComparisonLink(input), "http://localhost");
     assert.equal(compare.pathname, "/chart/compare");
     const { input: fromComparison } = readNatalChartLink(compare.searchParams);
@@ -172,8 +173,8 @@ test("The comparison respects the local service queue and retains every house sy
     assert.equal(peak, 1);
     assert.deepEqual(rows.map(({ id }) => id), [
         "placidus", "equal", "equal-mc", "vehlow", "whole-sign",
-        "porphyry", "sripati", "koch", "regiomontanus", "campanus",
+        "porphyry", "sripati", "alcabitius", "koch", "regiomontanus", "campanus",
     ]);
     assert.equal(rows[0].status, "unavailable");
-    assert.equal(rows.filter(({ status }) => status === "ready").length, 9);
+    assert.equal(rows.filter(({ status }) => status === "ready").length, 10);
 });
