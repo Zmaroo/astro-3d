@@ -5,11 +5,15 @@ import {
     DEFAULT_NATAL_POSITION_SETTINGS, appendNatalPoints, appendNatalPositionSettings,
     isEclipticFrame, isHistoricalCalendar, isHistoricalDateTime,
     isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isObserver, isPositionMode, isZodiacMode,
-    type EclipticFrame, type HistoricalDeltaTModel, type HistoricalTime, type HouseSystem,
+    type EclipticFrame, type HistoricalDeltaTModel, type HistoricalRecordedTime, type HistoricalTime, type HouseSystem,
     type LunarNodeModel, type NatalPointSelection, type NatalPositionSettings, type ZodiacMode,
 } from "./natalChart";
 
-type ChartTime = { instant: string; timeZone: string } | { historical: HistoricalTime; deltaTModel: HistoricalDeltaTModel };
+type ChartTime = { instant: string; timeZone: string } | {
+    historical: HistoricalTime;
+    deltaTModel: HistoricalDeltaTModel;
+    historicalComparison?: HistoricalRecordedTime;
+};
 
 export interface NatalChartInput extends NatalPointSelection, NatalPositionSettings {
     epoch: ChartTime;
@@ -55,6 +59,8 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
     const historical = params.get("historical");
     const calendar = params.get("calendar");
     const scale = params.get("scale");
+    const compareHistorical = params.get("compareHistorical");
+    const compareScale = params.get("compareScale");
     const deltaT = params.get("deltaT");
     const deltaTModel = deltaT ?? "de441-adjusted";
     const lat = params.get("lat");
@@ -77,7 +83,7 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
     };
     const legacyDate = params.get("date");
     const editValues = {
-        date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon,
+        date: legacyDate, tz: timeZone, historical, calendar, scale, compareHistorical, compareScale, deltaT, lat, lon,
         house: houseSystem, zodiac, frame, position, observer: observerParam, elevation, nodes,
     };
 
@@ -102,7 +108,18 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
         if (instant !== null || !isHistoricalDateTime(historical) || !isHistoricalCalendar(calendar) || !isHistoricalScale(scale)) {
             return invalid("This link needs one historical date and time, calendar, and time scale.");
         }
-        epoch = { historical: { dateTime: historical, calendar, scale }, deltaTModel };
+        let historicalComparison: HistoricalRecordedTime | undefined;
+        if (compareHistorical !== null || compareScale !== null) {
+            if (!isHistoricalDateTime(compareHistorical) || !isHistoricalScale(compareScale)) {
+                return invalid("An alternate reading needs a historical date and time and a time convention.");
+            }
+            historicalComparison = { dateTime: compareHistorical, scale: compareScale };
+        }
+        epoch = {
+            historical: { dateTime: historical, calendar, scale },
+            deltaTModel,
+            ...(historicalComparison ? { historicalComparison } : {}),
+        };
     } else {
         if (!instant && legacyDate) {
             return invalid("This link needs a birthplace time zone. Open the birth details and choose the zone to calculate the chart.");
@@ -112,6 +129,9 @@ export function readNatalChartLink(params: URLSearchParams): NatalChartLink {
         }
         epoch = { instant, timeZone };
         editValues.date = localDateTime(instant, timeZone);
+        if (compareHistorical !== null || compareScale !== null) {
+            return invalid("Choose a historical date to compare recorded times.", { compareHistorical: null, compareScale: null });
+        }
     }
 
     const latitude = coordinate(lat, 90);
@@ -154,6 +174,10 @@ function chartQuery(input: NatalChartInput, epoch: ChartTime, houseSystem: House
         params.set("historical", epoch.historical.dateTime);
         params.set("calendar", epoch.historical.calendar);
         params.set("scale", epoch.historical.scale);
+        if (epoch.historicalComparison) {
+            params.set("compareHistorical", epoch.historicalComparison.dateTime);
+            params.set("compareScale", epoch.historicalComparison.scale);
+        }
         if (epoch.deltaTModel !== "de441-adjusted") params.set("deltaT", epoch.deltaTModel);
     } else {
         params.set("instant", epoch.instant);
@@ -176,7 +200,11 @@ export function houseComparisonLink(input: NatalChartInput) {
 export function natalChartRequest(input: NatalChartInput, houseSystem = input.houseSystem) {
     const { epoch, latitude, longitude, zodiac, eclipticFrame, positionMode, observer, elevationM } = input;
     return {
-        ...("historical" in epoch ? { historical: epoch.historical, deltaTModel: epoch.deltaTModel } : { instant: epoch.instant }),
+        ...("historical" in epoch ? {
+            historical: epoch.historical,
+            deltaTModel: epoch.deltaTModel,
+            ...(epoch.historicalComparison ? { historicalComparison: epoch.historicalComparison } : {}),
+        } : { instant: epoch.instant }),
         latitude, longitude, houseSystem, zodiac, positionMode, observer, elevationM,
         ...(eclipticFrame !== "standard" ? { eclipticFrame } : {}),
     };

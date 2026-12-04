@@ -39,6 +39,11 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [scale, setScale] = useState<HistoricalScale>(
         isHistoricalScale(requestedScale) ? requestedScale : "ut1",
     );
+    const [compareHistorical, setCompareHistorical] = useState(params.get("compareHistorical") ?? "");
+    const requestedComparisonScale = params.get("compareScale");
+    const [compareScale, setCompareScale] = useState<HistoricalScale | "">(
+        isHistoricalScale(requestedComparisonScale) ? requestedComparisonScale : "",
+    );
     const requestedDeltaT = params.get("deltaT");
     const [deltaTModel, setDeltaTModel] = useState(isHistoricalDeltaTModel(requestedDeltaT) ? requestedDeltaT : "de441-adjusted");
     const requestedFrame = params.get("frame");
@@ -111,8 +116,18 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 setError("Enter a historical date and time in the format shown.");
                 return;
             }
+            const alternate = compareHistorical.trim();
+            if (alternate && !isHistoricalDateTime(alternate)) {
+                setError("Enter the alternate date and time in the same format as the primary reading.");
+                return;
+            }
             setError("");
-            openChart({ historical: dateTime, calendar, scale });
+            openChart({
+                historical: dateTime,
+                calendar,
+                scale,
+                ...(alternate ? { compareHistorical: alternate, compareScale: compareScale || scale } : {}),
+            });
             return;
         }
 
@@ -241,6 +256,46 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                     The chart uses the entered longitude to compare both local conventions.
                                 </p>
                             </div>
+                            <fieldset className="space-y-3 rounded border border-neutral-700 px-3 pb-3">
+                                <legend className="px-1 text-sm font-bold text-neutral-300">Compare recorded times (optional)</legend>
+                                <div>
+                                    <label htmlFor="compare-historical-date" className={labelClass}>Alternate recorded date and time</label>
+                                    <input
+                                        id="compare-historical-date"
+                                        name="compareHistorical"
+                                        type="text"
+                                        placeholder="1500-07-01T12:05"
+                                        aria-describedby="compare-historical-help"
+                                        autoComplete="off"
+                                        spellCheck={false}
+                                        value={compareHistorical}
+                                        onChange={(event) => {
+                                            setCompareHistorical(event.target.value);
+                                            setError("");
+                                        }}
+                                        className={inputClass}
+                                    />
+                                    <p id="compare-historical-help" className="mt-2 text-sm text-neutral-400">
+                                        Use the same date format. Both readings use the chart’s calendar, location, and ΔT model.
+                                    </p>
+                                </div>
+                                <div>
+                                    <label htmlFor="compare-historical-scale" className={labelClass}>Alternate time convention</label>
+                                    <select
+                                        id="compare-historical-scale"
+                                        name="compareScale"
+                                        value={compareScale}
+                                        onChange={(event) => {
+                                            const selected = event.target.value;
+                                            setCompareScale(isHistoricalScale(selected) ? selected : "");
+                                        }}
+                                        className={inputClass}
+                                    >
+                                        <option value="">Same as primary reading</option>
+                                        {HISTORICAL_TIME_SCALES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                                    </select>
+                                </div>
+                            </fieldset>
                             <div>
                                 <label htmlFor="historical-delta-t" className={labelClass}>Earth rotation (ΔT)</label>
                                 <select

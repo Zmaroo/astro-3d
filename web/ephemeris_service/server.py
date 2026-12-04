@@ -347,6 +347,23 @@ def _historical_epoch(value: object) -> HistoricalEpoch:
     )
 
 
+def _historical_comparison(
+    value: object, primary: HistoricalEpoch | None
+) -> HistoricalEpoch:
+    if primary is None:
+        raise _invalid(
+            "invalid_historical_comparison",
+            "Choose Historical date to compare another recorded time.",
+        )
+    message = "Enter a valid comparison date and time in the same calendar and choose its time convention."
+    if not isinstance(value, dict) or set(value) != {"dateTime", "scale"}:
+        raise _invalid("invalid_historical_comparison", message)
+    try:
+        return _historical_epoch({**value, "calendar": primary["calendar"]})
+    except RequestError as exc:
+        raise _invalid("invalid_historical_comparison", message) from exc
+
+
 def _uses_historical_kernel(epoch: Time) -> bool:
     # Compare TT in two parts to preserve the exact handoff.
     return (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0
@@ -562,6 +579,11 @@ def calculate_chart(
             fraction = 0.5 + (instant - midnight).total_seconds() / DAY_S
             scale = "ut1"
             time_policy = "civil-time-as-ut1"
+    recorded_comparison = (
+        _historical_comparison(payload["historicalComparison"], historical)
+        if "historicalComparison" in payload
+        else None
+    )
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
     raw_system = payload.get("houseSystem")
@@ -692,12 +714,16 @@ def calculate_chart(
     if historical is not None:
 
         def alternative(
-            convention: HistoricalScale, model: DeltaTModel
+            recorded: HistoricalEpoch,
+            convention: HistoricalScale,
+            model: DeltaTModel,
+            *,
+            include_equivalent: bool = False,
         ) -> dict[str, object] | None:
             scenario = {"scale": convention, "deltaTModel": model}
             try:
                 candidate, fixed = _historical_chart_time(
-                    historical, convention, model, longitude, engine, historical_engine
+                    recorded, convention, model, longitude, engine, historical_engine
                 )
                 whole_offset = float(candidate.whole - epoch.whole)
                 ut1_offset = (
@@ -706,7 +732,7 @@ def calculate_chart(
                 tt_offset = (
                     whole_offset + float(candidate.tt_fraction - epoch.tt_fraction)
                 ) * DAY_S
-                if max(abs(ut1_offset), abs(tt_offset)) <= 1e-6:
+                if not include_equivalent and max(abs(ut1_offset), abs(tt_offset)) <= 1e-6:
                     return None
                 selected = _engine_at_epoch(engine, historical_engine, candidate)
                 comparison = chart_at(selected, candidate, fixed, model)
@@ -735,7 +761,7 @@ def calculate_chart(
             delta_t_model=other_model,
         )
         model_variant = (
-            alternative(convention, other_model)
+            alternative(historical, convention, other_model)
             if abs(float(other_clock.delta_t) - chart.delta_t_seconds) > 1e-6
             else None
         )
@@ -743,22 +769,34 @@ def calculate_chart(
             "local-apparent" if convention == "local-mean" else "local-mean"
         )
         convention_variant = (
-            alternative(other_convention, delta_t_model)
+            alternative(historical, other_convention, delta_t_model)
             if convention in LOCAL_SOLAR_SCALES
             else None
         )
         combined_variant = (
-            alternative(other_convention, other_model)
+            alternative(historical, other_convention, other_model)
             if model_variant and convention_variant
             else None
         )
-        result["timingSensitivity"] = {
+        sensitivity: dict[str, object] = {
             "alternatives": [
                 scenario
                 for scenario in (convention_variant, model_variant, combined_variant)
                 if scenario is not None
             ]
         }
+        if recorded_comparison is not None:
+            recorded_variant = alternative(
+                recorded_comparison,
+                recorded_comparison["scale"],
+                delta_t_model,
+                include_equivalent=True,
+            )
+            if recorded_variant is not None:
+                sensitivity["recordedTime"] = {
+                    **recorded_variant, "dateTime": recorded_comparison["dateTime"],
+                }
+        result["timingSensitivity"] = sensitivity
     return result
 
 

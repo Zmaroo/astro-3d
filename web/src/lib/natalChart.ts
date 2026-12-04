@@ -188,6 +188,8 @@ export interface HistoricalTime {
     scale: HistoricalScale;
 }
 
+export type HistoricalRecordedTime = Pick<HistoricalTime, "dateTime" | "scale">;
+
 interface HistoricalEpoch extends HistoricalTime {
     julianDate: number;
     fraction: number;
@@ -239,6 +241,9 @@ export type NatalChartResponse = NatalChartFields & (
         instant?: never;
         deltaTModel: HistoricalDeltaTModel;
         timePolicy: `historical-${HistoricalScale}`;
-        timingSensitivity?: { alternatives: HistoricalTimingAlternative[] };
+        timingSensitivity?: {
+            alternatives: HistoricalTimingAlternative[];
+            recordedTime?: HistoricalTimingAlternative & { dateTime: string };
+        };
     }
 );

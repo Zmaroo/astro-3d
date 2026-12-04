@@ -516,6 +516,66 @@ test("Historical solar-clock sensitivity replays the other interpretation at the
     assert.ok(Math.abs(apparentAlternative.ut1OffsetSeconds + meanAlternative.ut1OffsetSeconds) < 1e-6);
 });
 
+test("Historical recorded readings can be compared through the natal route", async () => {
+    const lilith = "interpolated-black-moon-lilith";
+    // Walther's egress, Schöner's 1544 folio O2v (PDF p. 113).
+    const historical = { dateTime: "1485-03-16T17:28", calendar: "julian", scale: "local-apparent" };
+    const input = {
+        historical, latitude: 49.45, longitude: 11 + 5 / 60,
+        houseSystem: "placidus", derivedPoints: [lilith],
+    };
+    const historicalComparison = { dateTime: "1485-03-16T17:28:00", scale: "local-mean" };
+    const sameInstant = { dateTime: "1485-03-16T17:34:05.393959", scale: "local-mean" };
+    const [primary, explicitMean, equalTime] = await Promise.all([
+        natalRequest("chart", { ...input, historicalComparison }),
+        natalRequest("chart", { ...input, historical: { ...historical, ...historicalComparison } }),
+        natalRequest("chart", { ...input, historicalComparison: sameInstant }),
+    ]);
+    if (!requireHistorical && primary.response.code === "historical_kernel_unavailable") {
+        assert.equal(primary.status, 422);
+        return;
+    }
+    for (const result of [primary, explicitMean, equalTime]) {
+        assert.equal(result.status, 200, JSON.stringify(result.response));
+    }
+    const chart = primary.response;
+    const { recordedTime, alternatives } = chart.timingSensitivity;
+    const [builtInMean] = alternatives;
+    assertTimingChart(recordedTime, explicitMean.response, "local-mean");
+    assertTimingChart(builtInMean, explicitMean.response, "local-mean");
+    assert.equal(chart.historical.dateTime, historical.dateTime);
+    assert.equal(recordedTime.dateTime, historicalComparison.dateTime);
+    assert.ok(Math.abs(recordedTime.ut1OffsetSeconds + 365.393959) < 0.001);
+    assert.deepEqual(recordedTime.derivedPointLongitudes, explicitMean.response.derivedPointLongitudes);
+    assert.ok(chart.derivedPointLongitudes[lilith] < chart.houseCusps[1]);
+    assert.ok(recordedTime.derivedPointLongitudes[lilith] > recordedTime.houseCusps[1]);
+
+    const equivalent = equalTime.response.timingSensitivity.recordedTime;
+    assert.equal(equivalent.status, "calculated");
+    assert.equal(equivalent.dateTime, sameInstant.dateTime);
+    assert.equal(equivalent.scale, sameInstant.scale);
+    assert.ok(Math.abs(equivalent.ut1OffsetSeconds) < 1e-6);
+    assert.ok(Math.abs(equivalent.ascendant - chart.ascendant) < 1e-8);
+});
+
+test("The natal route rejects recorded comparisons for civil or invalid historical readings", async () => {
+    const historicalComparison = { dateTime: "1600-02-29T12:30", scale: "ut1" };
+    const input = { ...denver, houseSystem: "placidus", historicalComparison };
+    const cases = [
+        { ...input, instant },
+        {
+            ...input,
+            historical: { dateTime: "1600-02-28T12:00", calendar: "gregorian", scale: "ut1" },
+            historicalComparison: { ...historicalComparison, dateTime: "1600-02-30T12:30" },
+        },
+    ];
+    for (const payload of cases) {
+        const invalid = await natalRequest("chart", payload);
+        assert.equal(invalid.status, 422);
+        assert.equal(invalid.response.code, "invalid_historical_comparison");
+    }
+});
+
 test("Charts at 2000 BCE preserve independent frame and Earth rotation choices", async () => {
     const historical = { dateTime: "-1999-01-01T12:00", calendar: "gregorian", scale: "tt" };
     const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical, lunarNodes: "true" };
