@@ -75,7 +75,7 @@ function MoonWithLogic({ position }: { position: THREE.Vector3 }) {
 
 function SceneContent({
     simDate, planetPositions, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure,
-    skyRotation, showSky, selectedObservation, onSelectObservation, focusRequest,
+    skyRotation, showSky, markerLayer, selectedObservation, onSelectObservation, focusRequest,
 }: {
     simDate: Date;
     planetPositions: RenderPositions;
@@ -85,6 +85,7 @@ function SceneContent({
     onModelFailure: (name: AsteroidName) => void;
     skyRotation: SceneSkyRotation | null;
     showSky: boolean;
+    markerLayer: HTMLDivElement | null;
     selectedObservation: SkyObservationId | null;
     onSelectObservation: (id: SkyObservationId) => void;
     focusRequest: SkyFocusRequest | null;
@@ -115,6 +116,7 @@ function SceneContent({
             <StarField
                 orientation={orientation}
                 showMarkers={showSky}
+                markerLayer={markerLayer}
                 selected={selectedObservation}
                 onSelect={onSelectObservation}
             />
@@ -142,6 +144,7 @@ export default function Scene() {
     const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
     const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
     const [showSky, setShowSky] = useState(false);
+    const [markerLayer, setMarkerLayer] = useState<HTMLDivElement | null>(null);
     const toggleSky = useCallback(() => setShowSky((open) => !open), []);
     const [selectedObservation, setSelectedObservation] = useState<SkyObservationId | null>(null);
     const [focusRequest, setFocusRequest] = useState<SkyFocusRequest | null>(null);
@@ -184,12 +187,14 @@ export default function Scene() {
                         onModelFailure={handleModelFailure}
                         skyRotation={engineFrame?.skyRotation ?? null}
                         showSky={showSky}
+                        markerLayer={markerLayer}
                         selectedObservation={selectedObservation}
                         onSelectObservation={setSelectedObservation}
                         focusRequest={focusRequest}
                     />
                 </Canvas>
             </div>
+            <div ref={setMarkerLayer} className="pointer-events-none fixed inset-0 z-[45]" />
             <SkyObservationControls
                 open={showSky}
                 selected={selectedObservation}
