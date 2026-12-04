@@ -45,7 +45,7 @@ from skyfield.timelib import Time, julian_day
 if TYPE_CHECKING:
     from chart_ephemeris import DerivedPoint, EclipticFrame
 
-ENGINE_VERSION = "0.26.0"
+ENGINE_VERSION = "0.27.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
@@ -69,8 +69,11 @@ NATAL_FIXED_STARS = (
 HOUSE_SYSTEMS = (
     "placidus",
     "equal",
+    "equal-mc",
+    "vehlow",
     "whole-sign",
     "porphyry",
+    "sripati",
     "koch",
     "regiomontanus",
     "campanus",
