@@ -93,6 +93,12 @@ Use the **Asteroids** control in the animated scene to enable the four moving bo
 
 With both services running, `npm test` exercises the natal routes, scene batches and interpolation, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
 
+## Explore sky
+
+Use **Explore sky** to find stars, galaxies, nebulae, black holes, a nearby exoplanet system, and moving Solar System bodies. Fixed markers follow the catalog directions and share the Milky Way’s frame. The nearby stars view plots a subset around the Sun in light-years. The [celestial source ledger](CELESTIAL_SOURCES.md) records positions, distances, and image credits.
+
+The existing speed controls advance the simulation clock for the animated planets. Select a planet in **Explore sky** to follow its rendered position, then use **Back to Earth** to restore the Earth-centered view. The scene requests optional Pluto samples from the same service and uses the Pluto system barycenter from DE440. Earlier services and browser-only mode still supply the original scene bodies. [Pluto source ledger](PLUTO_SOURCES.md)
+
 ## Orbit trails
 
 Orbit trails are off by default. Select **Orbit trails** (shown as **Orbits** on smaller screens) next to **Explore sky** to draw them. The browser requests the trail data only while the option is on.

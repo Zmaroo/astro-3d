@@ -487,6 +487,32 @@ class ChartServiceTest(RunningChartServiceTest):
                         for actual, reference in zip(samples[index], expected, strict=True):
                             self.assertAlmostEqual(actual, reference, places=12)
 
+    def test_scene_batch_can_include_the_pluto_system_barycenter(self):
+        kernel = load_file(os.environ["CHART_EPHEMERIS_KERNEL"])
+        self.addCleanup(kernel.close)
+        for start in ("1960-07-01T21:00:00Z", "2026-12-03T12:00:00Z"):
+            with self.subTest(start=start):
+                payload = {"start": start, "stepMinutes": 30, "count": 3}
+                default_status, default_batch = self._post("scene-positions", payload)
+                status, batch = self._post("scene-positions", {**payload, "includePluto": True})
+                self.assertEqual((default_status, status), (HTTPStatus.OK, HTTPStatus.OK))
+                pluto = batch["positions"].pop("Pluto")
+                self.assertEqual(batch, default_batch)
+                self.assertEqual(len(pluto), 3)
+                self.assertNotEqual(pluto[0], pluto[-1])
+
+                for index, sample in enumerate(pluto):
+                    instant = datetime.fromisoformat(start) + timedelta(minutes=30 * index)
+                    epoch = (
+                        time_from_ut1(instant)
+                        if instant.year < 1972
+                        else UTC_TIMESCALE.from_datetime(instant)
+                    )
+                    relative = kernel["pluto barycenter"].at(epoch) - kernel["earth"].at(epoch)
+                    expected = ecliptic_frame.rotation_at(epoch) @ relative.xyz.au
+                    for actual, reference in zip(sample, expected, strict=True):
+                        self.assertAlmostEqual(actual, reference, places=12)
+
     def test_scene_batch_limit_and_coverage_errors(self):
         payload = {"start": "2026-12-03T12:00:00Z", "stepMinutes": 30, "count": 241}
         status, batch = self._post("scene-positions", payload)
@@ -500,6 +526,7 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"stepMinutes": True}, "invalid_scene_batch"),
             ({"stepMinutes": 0}, "invalid_scene_batch"),
             ({"stepMinutes": 1441}, "invalid_scene_batch"),
+            ({"includePluto": "true"}, "invalid_scene_batch"),
             ({"count": 1}, "invalid_scene_batch"),
             ({"count": 257}, "invalid_scene_batch"),
             ({"start": "1000-01-01T00:00:00Z"}, "date_out_of_range"),

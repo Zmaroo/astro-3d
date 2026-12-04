@@ -1,10 +1,10 @@
 "use client";
 
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, useTexture } from "@react-three/drei";
+import { useTexture } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
-import { useCallback, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { SkyObservationControls } from "@/components/SkyObservationControls";
 import { useTime } from "@/components/timeContext";
@@ -16,23 +16,25 @@ import { AsteroidBodies, AsteroidOverlayControls, useAsteroidPositions } from "@
 import { ObjectLabel } from "@/components/scene/ObjectLabel";
 import { Planets } from "@/components/scene/Planets";
 import { ZodiacRing } from "@/components/scene/ZodiacRing";
-import { directionToObservation, StarField } from "@/components/scene/StarField";
+import { SolarSystemMarkers, SkyTargetControls, type SkyFocusRequest } from "@/components/scene/SkyTargetControls";
+import { StarField } from "@/components/scene/StarField";
 import { useScenePlanetPositions } from "@/components/scene/useScenePlanetPositions";
 import type { AsteroidName, AsteroidPositions } from "@/lib/asteroids";
 import type { AsteroidVector } from "@/lib/asteroidScene";
 import { eclipticToScenePosition, SCENE_BODIES, type SceneBody, type ScenePlanetPositions, type SceneSkyRotation } from "@/lib/scenePlanetPositions";
-import type { SkyObservationId } from "@/lib/skyObservations";
+import { isSolarSystemTarget, type SkyCategory, type SkyTargetId } from "@/lib/skyTargets";
 import { skyOrientation } from "@/lib/skyOrientation";
 
-type RenderPositions = Record<SceneBody, THREE.Vector3>;
-type SkyFocusRequest = { id: SkyObservationId };
+type RenderPositions = Record<SceneBody, THREE.Vector3> & { Pluto?: THREE.Vector3 };
 
 function getRenderPositions(positions: ScenePlanetPositions | null, simDate: Date): RenderPositions {
     if (!positions) return getAllPlanetsEci(simDate);
 
-    return Object.fromEntries(SCENE_BODIES.map((body) => [
+    const rendered = Object.fromEntries(SCENE_BODIES.map((body) => [
         body, new THREE.Vector3(...eclipticToScenePosition(positions[body])),
     ])) as RenderPositions;
+    if (positions.Pluto) rendered.Pluto = new THREE.Vector3(...eclipticToScenePosition(positions.Pluto));
+    return rendered;
 }
 
 function MoonWithLogic({ position }: { position: THREE.Vector3 }) {
@@ -75,7 +77,7 @@ function MoonWithLogic({ position }: { position: THREE.Vector3 }) {
 
 function SceneContent({
     simDate, planetPositions, asteroidPositions, selectedAsteroid, onSelectAsteroid, onModelFailure,
-    skyRotation, showSky, markerLayer, selectedObservation, onSelectObservation, focusRequest, showOrbitTrails,
+    skyRotation, skyCategory, markerLayer, selectedObservation, onSelectObservation, focusRequest, showOrbitTrails,
 }: {
     simDate: Date;
     planetPositions: RenderPositions;
@@ -84,40 +86,24 @@ function SceneContent({
     onSelectAsteroid: (name: AsteroidName) => void;
     onModelFailure: (name: AsteroidName) => void;
     skyRotation: SceneSkyRotation | null;
-    showSky: boolean;
+    skyCategory: SkyCategory | null;
     showOrbitTrails: boolean;
     markerLayer: HTMLDivElement | null;
-    selectedObservation: SkyObservationId | null;
-    onSelectObservation: (id: SkyObservationId) => void;
+    selectedObservation: SkyTargetId | null;
+    onSelectObservation: (id: SkyTargetId) => void;
     focusRequest: SkyFocusRequest | null;
 }) {
-    const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
-    const lastFocus = useRef<SkyFocusRequest | null>(null);
+    const portal = useMemo(() => markerLayer && { current: markerLayer }, [markerLayer]);
     const orientation = skyOrientation(skyRotation);
     const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
-
-    useFrame(({ camera, size }) => {
-        const orbit = controls.current;
-        if (!orbit || !focusRequest || lastFocus.current === focusRequest) return;
-        lastFocus.current = focusRequest;
-        const direction = directionToObservation(focusRequest.id, orientation);
-        if (!direction) return;
-        // Keep the marker clear of the Earth in the middle of the orbit view.
-        const up = camera.up.clone().addScaledVector(direction, -camera.up.dot(direction)).normalize();
-        const offset = THREE.MathUtils.degToRad(size.width < 640 ? 8 : 12);
-        direction.multiplyScalar(Math.cos(offset)).addScaledVector(up, Math.sin(offset));
-        const distance = camera.position.distanceTo(orbit.target);
-        camera.position.copy(orbit.target).addScaledVector(direction, -distance);
-        orbit.update();
-    }, -0.5);
 
     return (
         <>
             <color attach="background" args={["#000"]} />
             <StarField
                 orientation={orientation}
-                showMarkers={showSky}
-                markerLayer={markerLayer}
+                category={skyCategory}
+                portal={portal}
                 selected={selectedObservation}
                 onSelect={onSelectObservation}
             />
@@ -133,13 +119,16 @@ function SceneContent({
                 sunLightRef={sunLightRef}
                 showOrbitTrails={showOrbitTrails}
             />
+            {skyCategory === "Planets" && portal && (
+                <SolarSystemMarkers positions={planetPositions} portal={portal} selected={selectedObservation} onSelect={onSelectObservation} />
+            )}
             <ZodiacRing />
             <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
 
             <EffectComposer>
                 <Bloom intensity={0.22} luminanceThreshold={0.75} luminanceSmoothing={0.15} />
             </EffectComposer>
-            <OrbitControls ref={controls} enableDamping />
+            <SkyTargetControls positions={planetPositions} orientation={orientation} request={focusRequest} />
         </>
     );
 }
@@ -150,18 +139,24 @@ export default function Scene() {
     const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
     const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
     const [showSky, setShowSky] = useState(false);
+    const [skyCategory, setSkyCategory] = useState<SkyCategory>("Stars");
     const [showOrbitTrails, setShowOrbitTrails] = useState(false);
     const [markerLayer, setMarkerLayer] = useState<HTMLDivElement | null>(null);
     const toggleSky = useCallback(() => setShowSky((open) => !open), []);
-    const [selectedObservation, setSelectedObservation] = useState<SkyObservationId | null>(null);
+    const [selectedObservation, setSelectedObservation] = useState<SkyTargetId | null>(null);
     const [focusRequest, setFocusRequest] = useState<SkyFocusRequest | null>(null);
     const asteroids = useAsteroidPositions(showAsteroids ? simDate.getTime() : null);
     const engineFrame = useScenePlanetPositions(simDate.getTime());
     const planetPositions = getRenderPositions(engineFrame?.positions ?? null, simDate);
+    const selectedPlanet = selectedObservation && isSolarSystemTarget(selectedObservation)
+        ? planetPositions[selectedObservation]
+        : undefined;
+    const focusedId = focusRequest?.id;
+    const followingPlanet = focusedId !== undefined && focusedId !== "Earth" && isSolarSystemTarget(focusedId);
 
-    function locateObservation(id: SkyObservationId) {
+    function locateObservation(id: SkyTargetId) {
         setSelectedObservation(id);
-        setFocusRequest({ id });
+        if (!isSolarSystemTarget(id) || planetPositions[id]) setFocusRequest({ id });
     }
 
     function toggleAsteroids() {
@@ -193,7 +188,7 @@ export default function Scene() {
                         onSelectAsteroid={setSelectedAsteroid}
                         onModelFailure={handleModelFailure}
                         skyRotation={engineFrame?.skyRotation ?? null}
-                        showSky={showSky}
+                        skyCategory={showSky ? skyCategory : null}
                         showOrbitTrails={showOrbitTrails}
                         markerLayer={markerLayer}
                         selectedObservation={selectedObservation}
@@ -205,7 +200,16 @@ export default function Scene() {
             <div ref={setMarkerLayer} className="pointer-events-none fixed inset-0 z-[45]" />
             <SkyObservationControls
                 open={showSky}
+                category={skyCategory}
+                onCategoryChange={(category) => {
+                    setSkyCategory(category);
+                    setSelectedObservation(null);
+                }}
                 selected={selectedObservation}
+                plutoAvailable={Boolean(planetPositions.Pluto)}
+                distanceAu={selectedPlanet?.length()}
+                followingPlanet={followingPlanet}
+                onReturnToEarth={() => setFocusRequest({ id: "Earth" })}
                 onToggle={toggleSky}
                 onLocate={locateObservation}
                 showOrbitTrails={showOrbitTrails}

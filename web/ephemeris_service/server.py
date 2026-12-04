@@ -747,6 +747,10 @@ def calculate_scene_positions(
         raise _invalid(error_code, "A UTC start instant is required.")
     step_minutes = _batch_integer(payload, "stepMinutes", 1, 1440, error_code=error_code)
     count = _batch_integer(payload, "count", 2, 256, error_code=error_code)
+    include_pluto = payload.get("includePluto", False)
+    if not isinstance(include_pluto, bool):
+        raise _invalid(error_code, "includePluto must be a boolean.")
+    bodies = (*SCENE_BODIES, "Pluto") if include_pluto else SCENE_BODIES
     try:
         start = datetime.fromisoformat(raw_start)
         instants = [
@@ -759,7 +763,7 @@ def calculate_scene_positions(
 
     tt = [_scene_tt_parts(instant) for instant in instants]
     try:
-        states = engine.geometric_states_tt(tt, bodies=SCENE_BODIES)
+        states = engine.geometric_states_tt(tt, bodies=bodies)
     except RuntimeError as exc:
         if not isinstance(exc, KernelCoverageError) and not isinstance(
             exc.__cause__, EphemerisRangeError
