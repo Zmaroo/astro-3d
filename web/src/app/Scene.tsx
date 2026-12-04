@@ -4,7 +4,7 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { SkyObservationControls } from "@/components/SkyObservationControls";
 import { useTime } from "@/components/timeContext";
@@ -12,6 +12,7 @@ import { getAllPlanetsEci } from "@/lib/ephemeris";
 
 // Components
 import { Earth } from "@/components/scene/Earth";
+import { HalleyComet } from "@/components/scene/HalleyComet";
 import { AsteroidBodies, AsteroidOverlayControls, useAsteroidPositions } from "@/components/scene/Asteroids";
 import { ObjectLabel } from "@/components/scene/ObjectLabel";
 import { Planets } from "@/components/scene/Planets";
@@ -21,11 +22,12 @@ import { StarField } from "@/components/scene/StarField";
 import { useScenePlanetPositions } from "@/components/scene/useScenePlanetPositions";
 import type { AsteroidName, AsteroidPositions } from "@/lib/asteroids";
 import type { AsteroidVector } from "@/lib/asteroidScene";
-import { eclipticToScenePosition, SCENE_BODIES, type SceneBody, type ScenePlanetPositions, type SceneSkyRotation } from "@/lib/scenePlanetPositions";
+import { findHalleyVisit, type HalleyVisitId } from "@/lib/halleyVisits";
+import { eclipticToScenePosition, OPTIONAL_SCENE_BODIES, SCENE_BODIES, type OptionalSceneBody, type SceneBody, type ScenePlanetPositions, type SceneSkyRotation } from "@/lib/scenePlanetPositions";
 import { isSolarSystemTarget, type SkyCategory, type SkyTargetId } from "@/lib/skyTargets";
 import { skyOrientation } from "@/lib/skyOrientation";
 
-type RenderPositions = Record<SceneBody, THREE.Vector3> & { Pluto?: THREE.Vector3 };
+type RenderPositions = Record<SceneBody, THREE.Vector3> & Partial<Record<OptionalSceneBody, THREE.Vector3>>;
 
 function getRenderPositions(positions: ScenePlanetPositions | null, simDate: Date): RenderPositions {
     if (!positions) return getAllPlanetsEci(simDate);
@@ -33,7 +35,10 @@ function getRenderPositions(positions: ScenePlanetPositions | null, simDate: Dat
     const rendered = Object.fromEntries(SCENE_BODIES.map((body) => [
         body, new THREE.Vector3(...eclipticToScenePosition(positions[body])),
     ])) as RenderPositions;
-    if (positions.Pluto) rendered.Pluto = new THREE.Vector3(...eclipticToScenePosition(positions.Pluto));
+    for (const body of OPTIONAL_SCENE_BODIES) {
+        const vector = positions[body];
+        if (vector) rendered[body] = new THREE.Vector3(...eclipticToScenePosition(vector));
+    }
     return rendered;
 }
 
@@ -119,8 +124,17 @@ function SceneContent({
                 sunLightRef={sunLightRef}
                 showOrbitTrails={showOrbitTrails}
             />
-            {skyCategory === "Planets" && portal && (
-                <SolarSystemMarkers positions={planetPositions} portal={portal} selected={selectedObservation} onSelect={onSelectObservation} />
+            {planetPositions.Halley && (
+                <HalleyComet position={planetPositions.Halley} sun={planetPositions.Sun} simDate={simDate} />
+            )}
+            {(skyCategory === "Planets" || skyCategory === "Comets") && portal && (
+                <SolarSystemMarkers
+                    category={skyCategory}
+                    positions={planetPositions}
+                    portal={portal}
+                    selected={selectedObservation}
+                    onSelect={onSelectObservation}
+                />
             )}
             <ZodiacRing />
             <AsteroidBodies positions={asteroidPositions} selected={selectedAsteroid} onSelect={onSelectAsteroid} onModelFailure={onModelFailure} />
@@ -133,18 +147,25 @@ function SceneContent({
     );
 }
 
-export default function Scene() {
-    const { simDate } = useTime();
+export default function Scene({ initialHalleyVisit }: { initialHalleyVisit?: HalleyVisitId }) {
+    const { simDate, setSimDate, setIsPaused } = useTime();
     const [showAsteroids, setShowAsteroids] = useState(false);
     const [selectedAsteroid, setSelectedAsteroid] = useState<AsteroidName | null>(null);
     const [modelFailures, setModelFailures] = useState<AsteroidName[]>([]);
-    const [showSky, setShowSky] = useState(false);
-    const [skyCategory, setSkyCategory] = useState<SkyCategory>("Stars");
+    const [showSky, setShowSky] = useState(Boolean(initialHalleyVisit));
+    const [skyCategory, setSkyCategory] = useState<SkyCategory>(initialHalleyVisit ? "Comets" : "Stars");
     const [showOrbitTrails, setShowOrbitTrails] = useState(false);
     const [markerLayer, setMarkerLayer] = useState<HTMLDivElement | null>(null);
     const toggleSky = useCallback(() => setShowSky((open) => !open), []);
-    const [selectedObservation, setSelectedObservation] = useState<SkyTargetId | null>(null);
-    const [focusRequest, setFocusRequest] = useState<SkyFocusRequest | null>(null);
+    const [selectedObservation, setSelectedObservation] = useState<SkyTargetId | null>(initialHalleyVisit ? "Halley" : null);
+    const [focusRequest, setFocusRequest] = useState<SkyFocusRequest | null>(initialHalleyVisit ? { id: "Halley" } : null);
+
+    useEffect(() => {
+        const visit = findHalleyVisit(initialHalleyVisit);
+        if (!visit) return;
+        setIsPaused(true);
+        setSimDate(new Date(visit.instant));
+    }, [initialHalleyVisit, setIsPaused, setSimDate]);
     const asteroids = useAsteroidPositions(showAsteroids ? simDate.getTime() : null);
     const engineFrame = useScenePlanetPositions(simDate.getTime());
     const planetPositions = getRenderPositions(engineFrame?.positions ?? null, simDate);
@@ -154,9 +175,18 @@ export default function Scene() {
     const focusedId = focusRequest?.id;
     const followingPlanet = focusedId !== undefined && focusedId !== "Earth" && isSolarSystemTarget(focusedId);
 
+    function jumpToHalley(visitId: HalleyVisitId) {
+        const visit = findHalleyVisit(visitId);
+        if (!visit) return;
+        setIsPaused(true);
+        setSimDate(new Date(visit.instant));
+        setSelectedObservation("Halley");
+        setFocusRequest({ id: "Halley" });
+    }
+
     function locateObservation(id: SkyTargetId) {
         setSelectedObservation(id);
-        if (!isSolarSystemTarget(id) || planetPositions[id]) setFocusRequest({ id });
+        if (id === "Halley" || !isSolarSystemTarget(id) || planetPositions[id]) setFocusRequest({ id });
     }
 
     function toggleAsteroids() {
@@ -207,6 +237,8 @@ export default function Scene() {
                 }}
                 selected={selectedObservation}
                 plutoAvailable={Boolean(planetPositions.Pluto)}
+                halleyAvailable={Boolean(planetPositions.Halley)}
+                onJumpToHalley={jumpToHalley}
                 distanceAu={selectedPlanet?.length()}
                 followingPlanet={followingPlanet}
                 onReturnToEarth={() => setFocusRequest({ id: "Earth" })}

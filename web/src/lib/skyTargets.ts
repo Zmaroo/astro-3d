@@ -1,8 +1,9 @@
+import { HALLEY_IMAGE } from "@/lib/halleyImage";
 import { SCENE_CONFIG } from "@/lib/config";
 import { CELESTIAL_TARGETS } from "@/lib/celestialTargets";
 import { SKY_OBSERVATIONS, type HubbleView } from "@/lib/skyObservations";
 
-export const SKY_CATEGORIES = ["Stars", "Galaxies", "Planets", "Black holes", "Nebulae", "Planet systems"] as const;
+export const SKY_CATEGORIES = ["Stars", "Galaxies", "Planets", "Comets", "Black holes", "Nebulae", "Planet systems"] as const;
 export type SkyCategory = typeof SKY_CATEGORIES[number];
 
 export interface SkyTargetImage {
@@ -11,6 +12,7 @@ export interface SkyTargetImage {
     height: number;
     credit: string;
     source: string;
+    description?: string;
 }
 
 export interface SkyTargetInfo {
@@ -47,15 +49,23 @@ const solarSystemObjects = [
             source: "https://science.nasa.gov/resource/pluto-in-true-color/",
         },
     },
+    {
+        id: "Halley",
+        name: "Halley’s Comet",
+        description: "A periodic comet that orbits the Sun about every 76 years. The scene uses a JPL Horizons orbit and illustrates the coma and ion tail near the Sun.",
+        source: "https://science.nasa.gov/solar-system/comets/1p-halley/",
+        image: HALLEY_IMAGE,
+    },
 ] as const;
 
 export type SolarSystemTargetId = typeof solarSystemObjects[number]["id"];
 
 export const SOLAR_SYSTEM_TARGETS = solarSystemObjects.map((target) => ({
     ...target,
-    category: "Planets" as const,
-    radius: target.id === "Pluto" ? SCENE_CONFIG.pluto.scale : SCENE_CONFIG.planets[target.id].scale,
-    sourceLabel: "NASA planet guide",
+    category: target.id === "Halley" ? "Comets" as const : "Planets" as const,
+    radius: target.id === "Halley" ? 0.18
+        : target.id === "Pluto" ? SCENE_CONFIG.pluto.scale : SCENE_CONFIG.planets[target.id].scale,
+    sourceLabel: target.id === "Halley" ? "NASA comet guide" : "NASA planet guide",
 }));
 
 const hubbleTargets = SKY_OBSERVATIONS.map((target) => ({

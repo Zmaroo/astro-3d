@@ -3,6 +3,7 @@ import Link from "next/link";
 const replays = [
     { id: "spica", href: "/sky-replays", label: "Spica graze" },
     { id: "jupiter", href: "/sky-replays/jupiter", label: "Jupiter through time" },
+    { id: "halley", href: "/sky-replays/halley", label: "Halley’s Comet" },
 ] as const;
 
 export function ReplayNavigation({ active }: { active: typeof replays[number]["id"] }) {

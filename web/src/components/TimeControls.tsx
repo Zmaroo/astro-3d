@@ -44,7 +44,7 @@ export default function TimeControls() {
     return (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-neutral-900/80 backdrop-blur-md text-white px-6 py-3 rounded-2xl flex flex-col md:flex-row items-center gap-4 border border-white/10 shadow-xl z-50">
             <div className="text-sm font-mono min-w-[220px] text-center md:text-left">
-                {mounted ? formatTime(simDate) : <span className="opacity-0">Loading...</span>}
+                {mounted ? <time dateTime={simDate.toISOString()}>{formatTime(simDate)}</time> : <span className="opacity-0">Loading...</span>}
             </div>
 
             <div className="flex items-center gap-2">

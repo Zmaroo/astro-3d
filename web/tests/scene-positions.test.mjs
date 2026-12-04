@@ -87,7 +87,7 @@ test("Sky rotation uses the endpoints of the same window as the positions", () =
 
 test("A scene batch requires every complete sample list and the requested time grid", async (t) => {
     const window = sampleWindow(start);
-    const request = { start: new Date(start).toISOString(), stepMinutes: 30, count: 241, includePluto: true };
+    const request = { start: new Date(start).toISOString(), stepMinutes: 30, count: 241, includePluto: true, includeHalley: true };
     const signal = new AbortController().signal;
     const response = { ...request, start: request.start.replace(".000Z", "Z"), positions: window.positions };
     t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -103,11 +103,14 @@ test("A scene batch requires every complete sample list and the requested time g
     response.icrsToEcliptic = [startRotation, [[0, 1], [1, 0], [0, 0]]];
     assert.deepEqual(await fetchScenePlanetWindow(start, signal), window);
     const pluto = Array.from({ length: 241 }, (_, index) => [30, index, -2]);
-    response.positions = { ...window.positions, Pluto: pluto };
+    const halley = Array.from({ length: 241 }, (_, index) => [6, -index, 3]);
+    response.positions = { ...window.positions, Pluto: pluto, Halley: halley };
     const complete = await fetchScenePlanetWindow(start, signal);
     assert.deepEqual(scenePlanetPositionsAt([complete], start + 2.5 * STEP_MS).positions.Pluto, [30, 2.5, -2]);
     assert.deepEqual(scenePlanetPositionsAt([complete], start + 240 * STEP_MS).positions.Pluto, pluto[240]);
-    response.positions = { ...window.positions, Pluto: [[30, 2, -2]] };
+    assert.deepEqual(scenePlanetPositionsAt([complete], start + 2.5 * STEP_MS).positions.Halley, [6, -2.5, 3]);
+    assert.deepEqual(scenePlanetPositionsAt([complete], start + 240 * STEP_MS).positions.Halley, halley[240]);
+    response.positions = { ...window.positions, Pluto: [[30, 2, -2]], Halley: [[6, -2, 3]] };
     assert.deepEqual(await fetchScenePlanetWindow(start, signal), window);
     response.positions = { ...window.positions, Neptune: undefined };
     await assert.rejects(fetchScenePlanetWindow(start, signal), /Invalid scene position batch/);

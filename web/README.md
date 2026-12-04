@@ -99,6 +99,12 @@ Use **Explore sky** to find stars, galaxies, nebulae, black holes, a nearby exop
 
 The existing speed controls advance the simulation clock for the animated planets. Select a planet in **Explore sky** to follow its rendered position, then use **Back to Earth** to restore the Earth-centered view. The scene requests optional Pluto samples from the same service and uses the Pluto system barycenter from DE440. Earlier services and browser-only mode still supply the original scene bodies. [Pluto source ledger](PLUTO_SOURCES.md)
 
+## Halley’s Comet
+
+Open **Sky replays → Halley’s Comet** or choose **Comets** under **Explore sky**. The 1986 visit opens at the Giotto encounter on March 14 UTC. The 2061 return opens at the predicted July 28 perihelion. Both jumps pause the simulation clock and focus the view on Halley as its position arrives. Use Play and the normal speed controls to follow it.
+
+The bundled JPL Horizons kernel supplies geometric positions around both visits and the present epoch. The Python service reads this Type 21 kernel with SpiceyPy, installed by the same `[asteroids]` wheel extra shown above. The app keeps the Giotto observation credit next to the photo. The scene illustrates the coma and anti-solar ion tail and exaggerates the display size. [Orbit source and benchmark](HALLEY_EPHEMERIS_SOURCES.md) · [Giotto photo source](HALLEY_IMAGE_SOURCES.md)
+
 ## Orbit trails
 
 Orbit trails are off by default. Select **Orbit trails** (shown as **Orbits** on smaller screens) next to **Explore sky** to draw them. The browser requests the trail data only while the option is on.
