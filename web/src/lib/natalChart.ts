@@ -1,15 +1,18 @@
 import type { PlanetName } from "./ephemeris";
 import { appendAsteroids, type NatalSmallBodyName, type NatalSmallBodyPositions } from "./asteroids";
 import type { FixedStarLongitudes, FixedStarName } from "./fixedStars";
+import type { DerivedPointId, DerivedPointLongitudes, FortuneSect } from "./derivedPoints";
 
 export interface NatalPointSelection {
     asteroids: readonly NatalSmallBodyName[];
     fixedStars: readonly FixedStarName[];
+    derivedPoints: readonly DerivedPointId[];
 }
 
 export function appendNatalPoints(query: URLSearchParams, selection: NatalPointSelection) {
     appendAsteroids(query, selection.asteroids);
     for (const name of selection.fixedStars) query.append("fixedStar", name);
+    for (const id of selection.derivedPoints) query.append("derivedPoint", id);
     return query;
 }
 
@@ -140,6 +143,8 @@ interface NatalChartFields {
     unavailableAsteroids?: NatalSmallBodyName[];
     fixedStarLongitudes?: FixedStarLongitudes;
     unavailableFixedStars?: FixedStarName[];
+    derivedPointLongitudes?: DerivedPointLongitudes;
+    partOfFortuneSect?: FortuneSect;
     engineVersion: string;
     kernel: { name: "DE440" | "DE441"; sha256: string; profile?: "de441-historical" | "de441-2000-bce" };
     deltaTSeconds: number;
@@ -152,6 +157,7 @@ export type HistoricalTimingAlternative = {
     | ({ status: "calculated"; ut1OffsetSeconds: number } & Pick<NatalChartFields,
         "deltaTSeconds" | "ascendant" | "midheaven" | "longitudes" | "houseCusps" | "lunarNodes" | "asteroids"
         | "unavailableAsteroids" | "planetLongitudeSpeeds" | "fixedStarLongitudes" | "unavailableFixedStars"
+        | "derivedPointLongitudes" | "partOfFortuneSect"
     >)
     | { status: "unavailable"; code: string; message: string }
 );

@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { asteroidAsset, selectedAsteroidNames } from "@/lib/asteroids";
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
+import { DERIVED_POINTS, selectedDerivedPoints } from "@/lib/derivedPoints";
 import { selectedFixedStarNames } from "@/lib/fixedStars";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
@@ -54,6 +55,37 @@ function editChartLink(values: Record<string, string | null>, selection: NatalPo
     }
     const query = appendNatalPoints(params, selection).toString();
     return query ? `/chart?${query}` : "/chart";
+}
+
+function PointPlacementTable({ headingId, pointLabel, placements }: {
+    headingId: string;
+    pointLabel: string;
+    placements: readonly { name: string; sign: string; signDegree: number; house: number }[];
+}) {
+    return (
+        <table aria-labelledby={headingId} className="w-full text-sm">
+            <thead>
+                <tr className="text-left text-neutral-500 border-b border-white/10">
+                    <th scope="col" className="pb-2">{pointLabel}</th>
+                    <th scope="col" className="pb-2">Sign</th>
+                    <th scope="col" className="pb-2 text-right">Degree</th>
+                    <th scope="col" className="pb-2 text-right">House</th>
+                </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+                {placements.map(({ name, sign, signDegree, house }) => (
+                    <tr key={name}>
+                        <th scope="row" className="py-2 pr-2 text-left text-neutral-300 font-medium">{name}</th>
+                        <td className="py-2 text-neutral-400">{sign}</td>
+                        <td className="py-2 text-neutral-500 text-right font-mono">
+                            {(Math.floor(signDegree * 100) / 100).toFixed(2)}°
+                        </td>
+                        <td className="py-2 text-neutral-500 text-right">{house}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    );
 }
 
 function chartResultLink(input: NatalChartInput, epoch = input.epoch, houseSystem = input.houseSystem) {
@@ -254,7 +286,11 @@ function ChartResultContent() {
     const frame = params.get("frame");
     const eclipticFrame = frame ?? "standard";
     const nodes = params.get("nodes");
-    const selection = { asteroids: selectedAsteroidNames(params), fixedStars: selectedFixedStarNames(params) };
+    const selection = {
+        asteroids: selectedAsteroidNames(params),
+        fixedStars: selectedFixedStarNames(params),
+        derivedPoints: selectedDerivedPoints(params),
+    };
     const legacyDate = params.get("date");
     const editValues = { date: legacyDate, tz: timeZone, historical, calendar, scale, deltaT, lat, lon, house: houseSystem, zodiac, frame, nodes };
     const editHref = editChartLink(editValues, selection);
@@ -324,7 +360,7 @@ function ChartResultContent() {
 }
 
 function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: string }) {
-    const { epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars } = input;
+    const { epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars, derivedPoints } = input;
     const [load, setLoad] = useState<LoadState>({ status: "loading" });
     const [shareStatus, setShareStatus] = useState("");
 
@@ -343,6 +379,7 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
                         ...(eclipticFrame !== "standard" ? { eclipticFrame } : {}),
                         ...(asteroids.length ? { asteroids } : {}),
                         ...(fixedStars.length ? { fixedStars } : {}),
+                        ...(derivedPoints.length ? { derivedPoints } : {}),
                     }),
                     signal: controller.signal,
                 });
@@ -380,7 +417,7 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
         }
         void fetchChart();
         return () => controller.abort();
-    }, [epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars]);
+    }, [epoch, latitude, longitude, houseSystem, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars, derivedPoints]);
 
     const handleShare = async () => {
         try {
@@ -416,6 +453,13 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
     const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
     const starPlacements = chart.fixedStars ?? [];
     const unavailableFixedStars = fixedStars.filter((name) => !starPlacements.some((star) => star.name === name));
+    const derivedPlacements = chart.derivedPoints ?? [];
+    const undefinedVertex = response.derivedPointLongitudes?.vertex === null;
+    const unavailableDerivedPoints = DERIVED_POINTS.filter(({ id }) => (
+        derivedPoints.includes(id)
+        && !(id === "vertex" && undefinedVertex)
+        && !derivedPlacements.some((point) => point.id === id)
+    ));
 
     return (
         <div className="min-h-screen bg-black text-white p-4 md:p-12 overflow-y-auto">
@@ -627,32 +671,37 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
                                     Fixed stars
                                 </h2>
                                 {starPlacements.length > 0 && (
-                                    <table aria-labelledby="fixed-stars-heading" className="w-full text-sm">
-                                        <thead>
-                                            <tr className="text-left text-neutral-500 border-b border-white/10">
-                                                <th scope="col" className="pb-2">Star</th>
-                                                <th scope="col" className="pb-2">Sign</th>
-                                                <th scope="col" className="pb-2 text-right">Degree</th>
-                                                <th scope="col" className="pb-2 text-right">House</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-white/5">
-                                            {starPlacements.map(({ name, sign, signDegree, house }) => (
-                                                <tr key={name}>
-                                                    <th scope="row" className="py-2 text-left text-neutral-300 font-medium">{name}</th>
-                                                    <td className="py-2 text-neutral-400">{sign}</td>
-                                                    <td className="py-2 text-neutral-500 text-right font-mono">
-                                                        {(Math.floor(signDegree * 100) / 100).toFixed(2)}°
-                                                    </td>
-                                                    <td className="py-2 text-neutral-500 text-right">{house}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
+                                    <PointPlacementTable headingId="fixed-stars-heading" pointLabel="Star" placements={starPlacements} />
                                 )}
                                 {unavailableFixedStars.length > 0 && (
                                     <p className="mt-3 text-sm text-neutral-400">
                                         Positions unavailable for {unavailableFixedStars.join(", ")} in this chart.
+                                    </p>
+                                )}
+                            </section>
+                        )}
+
+                        {derivedPoints.length > 0 && (
+                            <section className="bg-neutral-900/50 p-6 rounded-2xl border border-white/5">
+                                <h2 id="derived-points-heading" className="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-4">
+                                    Calculated points
+                                </h2>
+                                {derivedPlacements.length > 0 && (
+                                    <PointPlacementTable headingId="derived-points-heading" pointLabel="Point" placements={derivedPlacements} />
+                                )}
+                                {chart.partOfFortuneSect && (
+                                    <p className="mt-3 text-sm text-neutral-400">
+                                        Part of Fortune uses the {chart.partOfFortuneSect} formula.
+                                    </p>
+                                )}
+                                {undefinedVertex && (
+                                    <p className="mt-3 text-sm text-neutral-400">
+                                        Vertex is undefined for this chart’s time and location.
+                                    </p>
+                                )}
+                                {unavailableDerivedPoints.length > 0 && (
+                                    <p className="mt-3 text-sm text-neutral-400">
+                                        Positions unavailable for {unavailableDerivedPoints.map(({ label }) => label).join(", ")} in this chart.
                                     </p>
                                 )}
                             </section>

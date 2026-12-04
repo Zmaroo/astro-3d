@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
+import { DERIVED_POINTS, selectedDerivedPoints, type DerivedPointId } from "@/lib/derivedPoints";
 import { FIXED_STAR_NAMES, selectedFixedStarNames, type FixedStarName } from "@/lib/fixedStars";
 import {
     ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, appendNatalPoints, isEclipticFrame, isHistoricalCalendar,
@@ -52,6 +53,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     );
     const [asteroids, setAsteroids] = useState<NatalSmallBodyName[]>(() => selectedAsteroidNames(params));
     const [fixedStars, setFixedStars] = useState<FixedStarName[]>(() => selectedFixedStarNames(params));
+    const [derivedPoints, setDerivedPoints] = useState<DerivedPointId[]>(() => selectedDerivedPoints(params));
     const [timeZones, setTimeZones] = useState(["UTC"]);
     const [choices, setChoices] = useState<BirthTimeChoice[]>([]);
     const [occurrence, setOccurrence] = useState<TimeOccurrence>();
@@ -87,7 +89,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 if (eclipticFrame !== "standard") query.set("frame", eclipticFrame);
                 if (deltaTModel !== "de441-adjusted") query.set("deltaT", deltaTModel);
             }
-            router.push(`/chart/result?${appendNatalPoints(query, { asteroids, fixedStars })}`);
+            router.push(`/chart/result?${appendNatalPoints(query, { asteroids, fixedStars, derivedPoints })}`);
         }
 
         if (isHistorical) {
@@ -431,6 +433,36 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         </div>
                     </details>
                 </div>
+
+                <fieldset>
+                    <legend className={labelClass}>Calculated points (optional)</legend>
+                    <div className="space-y-2">
+                        {DERIVED_POINTS.map(({ id, label, description }) => (
+                            <div key={id} className="rounded border border-neutral-700 bg-black p-3">
+                                <label className="flex cursor-pointer items-center gap-2 text-sm">
+                                    <input
+                                        type="checkbox"
+                                        name="derivedPoint"
+                                        value={id}
+                                        checked={derivedPoints.includes(id)}
+                                        aria-describedby={`derived-point-${id}-description`}
+                                        onChange={(event) => {
+                                            const { checked } = event.target;
+                                            setDerivedPoints((selected) => checked
+                                                ? [...selected, id]
+                                                : selected.filter((candidate) => candidate !== id));
+                                        }}
+                                        className="accent-purple-500"
+                                    />
+                                    {label}
+                                </label>
+                                <p id={`derived-point-${id}-description`} className="ml-5 mt-1 text-xs text-neutral-400">
+                                    {description}
+                                </p>
+                            </div>
+                        ))}
+                    </div>
+                </fieldset>
 
                 <fieldset>
                     <legend className={labelClass}>Small bodies (optional)</legend>

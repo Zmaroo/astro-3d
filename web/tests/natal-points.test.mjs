@@ -15,13 +15,17 @@ async function compile(name, references = {}) {
     return `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 }
 
-const [time, asteroids, fixedStars] = await Promise.all(["time", "asteroids", "fixedStars"].map(name => compile(name)));
+const [time, asteroids, fixedStars, derivedPoints] = await Promise.all(
+    ["time", "asteroids", "fixedStars", "derivedPoints"].map(name => compile(name)),
+);
 const ephemeris = await compile("ephemeris", { "./time": time, three: import.meta.resolve("three") });
 const { chartFromPositions } = await import(await compile("astrology", {
-    "./time": time, "./asteroids": asteroids, "./fixedStars": fixedStars, "./ephemeris": ephemeris,
+    "./time": time, "./asteroids": asteroids, "./fixedStars": fixedStars,
+    "./derivedPoints": derivedPoints, "./ephemeris": ephemeris,
 }));
 const { appendNatalPoints } = await import(await compile("natalChart", { "./asteroids": asteroids }));
 const { selectedFixedStarNames } = await import(fixedStars);
+const { selectedDerivedPoints } = await import(derivedPoints);
 
 const longitudes = {
     Sun: 359, Moon: 161, Mercury: 10, Venus: 52, Mars: 72, Jupiter: 101,
@@ -58,9 +62,49 @@ test("Natal aspects include all calculated points and wrap across 0°", () => {
 
 test("Fixed-star selections survive query serialization and omit unknown names", () => {
     const selected = selectedFixedStarNames(new URLSearchParams("fixedStar=Spica&fixedStar=Regulus&fixedStar=Spica&fixedStar=Unknown"));
-    const query = appendNatalPoints(new URLSearchParams(), { asteroids: ["Ceres"], fixedStars: selected });
+    const query = appendNatalPoints(new URLSearchParams(), {
+        asteroids: ["Ceres"], fixedStars: selected, derivedPoints: [],
+    });
     assert.deepEqual(query.getAll("asteroid"), ["Ceres"]);
     assert.deepEqual(query.getAll("fixedStar"), ["Regulus", "Spica"]);
     assert.deepEqual(selectedFixedStarNames(query), selected);
     assert.deepEqual(selectedFixedStarNames(new URLSearchParams()), []);
+});
+
+test("Calculated points use chart houses and aspects, and skip an undefined Vertex", () => {
+    const chart = chartFromPositions(longitudes, cusps, { ascendant: 0, midheaven: 272 }, undefined, undefined, {
+        derivedPointLongitudes: { "mean-black-moon-lilith": 360, vertex: null, "part-of-fortune": 123 },
+        partOfFortuneSect: "night",
+    });
+
+    assert.deepEqual(chart.derivedPoints, [
+        { id: "mean-black-moon-lilith", name: "Mean Black Moon Lilith", lon: 0, sign: "Aries", signDegree: 0, house: 1 },
+        { id: "part-of-fortune", name: "Part of Fortune", lon: 123, sign: "Leo", signDegree: 3, house: 5 },
+    ]);
+    assert.equal(chart.partOfFortuneSect, "night");
+    assert.ok(chart.aspects.some(({ planet1, planet2, type, orb }) => (
+        planet1 === "Mean Black Moon Lilith" && planet2 === "Part of Fortune" && type === "Trine" && orb === 3
+    )));
+    assert.ok(!chart.aspects.some(({ planet1, planet2 }) => [planet1, planet2].includes("Vertex")));
+
+    const defined = chartFromPositions(longitudes, cusps, undefined, undefined, undefined, {
+        derivedPointLongitudes: { vertex: 180 },
+    });
+    assert.equal(defined.derivedPoints[0].house, 7);
+    assert.ok(defined.aspects.some(({ planet1, planet2 }) => [planet1, planet2].includes("Vertex")));
+});
+
+test("Calculated point links preserve known IDs without duplicates", () => {
+    const selected = selectedDerivedPoints(new URLSearchParams(
+        "derivedPoint=vertex&derivedPoint=part-of-fortune&derivedPoint=unknown&derivedPoint=vertex&derivedPoint=mean-black-moon-lilith",
+    ));
+    assert.deepEqual(selected, ["mean-black-moon-lilith", "vertex", "part-of-fortune"]);
+    const query = appendNatalPoints(new URLSearchParams({ nodes: "true" }), {
+        asteroids: [], fixedStars: ["Spica"], derivedPoints: selected,
+    });
+    assert.equal(query.get("nodes"), "true");
+    assert.deepEqual(query.getAll("fixedStar"), ["Spica"]);
+    assert.deepEqual(query.getAll("derivedPoint"), selected);
+    assert.deepEqual(selectedDerivedPoints(query), selected);
+    assert.deepEqual(selectedDerivedPoints(new URLSearchParams()), []);
 });

@@ -67,7 +67,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.25.1");
+    assert.equal(wholeSign.response.engineVersion, "0.26.0");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.kernel.name, "DE440");
     assert.equal(wholeSign.response.deltaTModel, "default");

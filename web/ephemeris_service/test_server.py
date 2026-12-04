@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
 from chart_ephemeris.fixed_stars import load_fixed_star_catalog
+from chart_ephemeris.sidereal import greenwich_apparent_sidereal_degrees
 from chart_ephemeris.timescale import time_from_julian_date, time_from_ut1
 from ephemeris_service.halley import open_halley_kernel
 from ephemeris_service.server import (
@@ -201,7 +202,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.25.1")
+        self.assertEqual(chart["engineVersion"], "0.26.0")
         self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["kernel"], {"name": "DE440", "sha256": DE440_SHA256})
         self.assertEqual(chart["deltaTModel"], "default")
@@ -211,8 +212,63 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertNotIn("asteroids", chart)
         self.assertNotIn("planetLongitudeSpeeds", chart)
         self.assertNotIn("fixedStarLongitudes", chart)
+        self.assertNotIn("derivedPointLongitudes", chart)
+        self.assertNotIn("partOfFortuneSect", chart)
         self.assertNotEqual(chart["ascendant"], chart["houseCusps"][0])
         self.assertNotEqual(chart["midheaven"], chart["houseCusps"][9])
+
+    def test_derived_points_use_the_engine_zodiac_and_leave_other_positions_unchanged(self):
+        instant = "2024-04-12T12:00:00Z"
+        payload = {
+            "instant": instant,
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+            "zodiac": "lahiri",
+        }
+        names = ["mean-black-moon-lilith", "vertex", "part-of-fortune"]
+        status, chart = self._post("chart", {**payload, "derivedPoints": names})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        reference = self.engine.calculate_julian_date(
+            float(epoch.whole), 40.7, -105.1, scale="tt", fraction=float(epoch.tt_fraction),
+            house_system="whole-sign", zodiac="sidereal", ayanamsa="lahiri", derived_points=names,
+        )
+        self.assertEqual(chart.pop("derivedPointLongitudes"), reference.derived_point_longitudes)
+        self.assertEqual(chart.pop("partOfFortuneSect"), reference.part_of_fortune_sect)
+        self.assertEqual(self._post("chart", {**payload, "derivedPoints": []}), (status, chart))
+
+    def test_derived_point_selection_rejects_unknown_and_repeated_values(self):
+        payload = {
+            "instant": "2024-04-12T12:00:00Z",
+            "latitude": 40.7,
+            "longitude": -105.1,
+            "houseSystem": "whole-sign",
+        }
+        for value in ("vertex", ["lilith"], ["vertex", "vertex"], [{}], None):
+            with self.subTest(value=value):
+                status, error = self._post("chart", {**payload, "derivedPoints": value})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_derived_points")
+
+    def test_unavailable_vertex_preserves_fortune_and_the_rest_of_the_chart(self):
+        instant = "2024-06-20T00:00:00Z"
+        utc_epoch = UTC_TIMESCALE.from_datetime(datetime.fromisoformat(instant))
+        epoch = time_from_julian_date(float(utc_epoch.whole), float(utc_epoch.tt_fraction), scale="tt")
+        # On the equator with zero local sidereal angle, neither intersection is west.
+        longitude = (180 - greenwich_apparent_sidereal_degrees(epoch)) % 360 - 180
+        status, chart = self._post("chart", {
+            "instant": instant,
+            "latitude": 0,
+            "longitude": longitude,
+            "houseSystem": "whole-sign",
+            "derivedPoints": ["vertex", "part-of-fortune"],
+        })
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertIsNone(chart["derivedPointLongitudes"]["vertex"])
+        self.assertIsInstance(chart["derivedPointLongitudes"]["part-of-fortune"], float)
+        self.assertIn(chart["partOfFortuneSect"], ("day", "night"))
+        self.assertEqual(len(chart["houseCusps"]), 12)
 
     def test_longitude_speeds_are_opt_in_and_use_the_selected_zodiac(self):
         instant = "2024-04-12T12:00:00Z"
@@ -775,6 +831,26 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         assert configuration is not None
         _, cls.historical_kernel, cls.historical_profile = configuration
         super().setUpClass()
+
+    def test_derived_points_are_recomputed_for_each_historical_timing_alternative(self):
+        names = ["mean-black-moon-lilith", "vertex", "part-of-fortune"]
+        status, chart = self._post("chart", {
+            "historical": {"dateTime": "-0584-05-28T12:00", "calendar": "julian", "scale": "local-mean"},
+            "latitude": 38.5,
+            "longitude": 34.5,
+            "houseSystem": "whole-sign",
+            "eclipticFrame": "vondrak",
+            "derivedPoints": names,
+        })
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        alternative = chart["timingSensitivity"]["alternatives"][0]
+        self.assertEqual(alternative["status"], "calculated", alternative)
+        self.assertEqual(alternative["scale"], "local-apparent")
+        self.assertEqual(set(alternative["derivedPointLongitudes"]), set(names))
+        self.assertNotEqual(
+            chart["derivedPointLongitudes"]["vertex"], alternative["derivedPointLongitudes"]["vertex"]
+        )
+        self.assertIn(alternative["partOfFortuneSect"], ("day", "night"))
 
     def test_julian_bce_chart_uses_the_adjusted_clock(self):
         birth = {"dateTime": "-0584-05-28T12:00", "calendar": "julian", "scale": "tt"}
