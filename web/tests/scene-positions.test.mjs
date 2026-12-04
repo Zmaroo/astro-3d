@@ -15,6 +15,8 @@ const STEP_MS = 30 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const epoch = Date.parse("2000-01-01T12:00:00Z");
 const start = scenePlanetWindowStart(epoch);
+const startRotation = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const endRotation = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
 
 function sampleWindow(windowStart) {
     const initial = (windowStart - start) / STEP_MS;
@@ -29,14 +31,16 @@ function sampleWindow(windowStart) {
 
 test("All nine bodies interpolate together in AU and retain exact endpoint samples", () => {
     const window = sampleWindow(start);
-    assert.deepEqual(scenePlanetPositionsAt([window], start + 2.5 * STEP_MS), {
+    const state = scenePlanetPositionsAt([window], start + 2.5 * STEP_MS);
+    assert.deepEqual(state.positions, {
         Sun: [0, 2.5, -2.5], Moon: [1, 2.5, -1.5], Mercury: [2, 2.5, -0.5],
         Venus: [3, 2.5, 0.5], Mars: [4, 2.5, 1.5], Jupiter: [5, 2.5, 2.5],
         Saturn: [6, 2.5, 3.5], Uranus: [7, 2.5, 4.5], Neptune: [8, 2.5, 5.5],
     });
+    assert.equal(state.skyRotation, null);
     for (const index of [0, 240]) {
         assert.deepEqual(
-            scenePlanetPositionsAt([window], start + index * STEP_MS),
+            scenePlanetPositionsAt([window], start + index * STEP_MS).positions,
             Object.fromEntries(SCENE_BODIES.map((body) => [body, window.positions[body][index]])),
         );
     }
@@ -64,9 +68,26 @@ test("A playback window overlaps the next key and an uncached scrub uses fallbac
     assert.equal(scenePlanetWindowStart(Date.parse("+010000-01-01T00:00:00Z")), null);
 });
 
+test("Sky rotation uses the endpoints of the same window as the positions", () => {
+    const previous = { ...sampleWindow(start), icrsToEcliptic: [startRotation, endRotation] };
+    const next = sampleWindow(start + 4 * DAY_MS);
+
+    for (const fraction of [0, 0.25, 1]) {
+        const instant = start + fraction * 240 * STEP_MS;
+        const state = scenePlanetPositionsAt([previous], instant);
+        assert.deepEqual(state.skyRotation, { start: startRotation, end: endRotation, fraction });
+    }
+
+    const incomplete = { ...next, positions: { ...next.positions, Neptune: [] } };
+    const overlap = next.start + 12 * STEP_MS;
+    const recovered = scenePlanetPositionsAt([incomplete, previous], overlap);
+    assert.deepEqual(recovered.skyRotation, { start: startRotation, end: endRotation, fraction: 0.85 });
+    assert.equal(scenePlanetPositionsAt([next, previous], overlap).skyRotation, null);
+});
+
 test("A scene batch requires every complete sample list and the requested time grid", async (t) => {
     const window = sampleWindow(start);
-    const request = { start: new Date(start).toISOString(), stepMinutes: 30, count: 241 };
+    const request = { start: new Date(start).toISOString(), stepMinutes: 30, count: 241, includePluto: true };
     const signal = new AbortController().signal;
     const response = { ...request, start: request.start.replace(".000Z", "Z"), positions: window.positions };
     t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -76,6 +97,17 @@ test("A scene batch requires every complete sample list and the requested time g
         return Response.json(response);
     });
 
+    assert.deepEqual(await fetchScenePlanetWindow(start, signal), window);
+    response.icrsToEcliptic = [startRotation, endRotation];
+    assert.deepEqual(await fetchScenePlanetWindow(start, signal), { ...window, icrsToEcliptic: response.icrsToEcliptic });
+    response.icrsToEcliptic = [startRotation, [[0, 1], [1, 0], [0, 0]]];
+    assert.deepEqual(await fetchScenePlanetWindow(start, signal), window);
+    const pluto = Array.from({ length: 241 }, (_, index) => [30, index, -2]);
+    response.positions = { ...window.positions, Pluto: pluto };
+    const complete = await fetchScenePlanetWindow(start, signal);
+    assert.deepEqual(scenePlanetPositionsAt([complete], start + 2.5 * STEP_MS).positions.Pluto, [30, 2.5, -2]);
+    assert.deepEqual(scenePlanetPositionsAt([complete], start + 240 * STEP_MS).positions.Pluto, pluto[240]);
+    response.positions = { ...window.positions, Pluto: [[30, 2, -2]] };
     assert.deepEqual(await fetchScenePlanetWindow(start, signal), window);
     response.positions = { ...window.positions, Neptune: undefined };
     await assert.rejects(fetchScenePlanetWindow(start, signal), /Invalid scene position batch/);

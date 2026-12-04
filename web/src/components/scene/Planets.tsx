@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { Suspense, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
@@ -12,13 +12,49 @@ import { ObjectLabel } from "./ObjectLabel";
 import { PlanetOrbit } from "./PlanetOrbit";
 import { useOrbitTrails } from "./useOrbitTrails";
 
-export function Planets({ simDate, positions, sunLightRef }: {
+function configurePlutoTexture(texture: THREE.Texture) {
+    texture.colorSpace = THREE.SRGBColorSpace;
+}
+
+function Pluto({ position }: { position: THREE.Vector3 }) {
+    const group = useRef<THREE.Group>(null);
+    const [hovered, setHovered] = useState(false);
+    const texture = useTexture("/textures/pluto/pluto-albedo.webp", configurePlutoTexture);
+
+    useFrame(() => {
+        group.current?.position.copy(getVisualPosition(position));
+    }, -1);
+
+    return (
+        <group
+            ref={group}
+            name="Pluto"
+            onPointerOver={(event) => {
+                event.stopPropagation();
+                setHovered(true);
+            }}
+            onPointerOut={(event) => {
+                event.stopPropagation();
+                setHovered(false);
+            }}
+        >
+            <mesh>
+                <sphereGeometry args={[SCENE_CONFIG.pluto.scale, 32, 32]} />
+                <meshStandardMaterial map={texture} roughness={0.9} />
+            </mesh>
+            <ObjectLabel name="Pluto" visible={hovered} offset={[0, 0.6, 0]} />
+        </group>
+    );
+}
+
+export function Planets({ simDate, positions, sunLightRef, showOrbitTrails }: {
     simDate: Date;
-    positions: Readonly<Record<SceneBody, THREE.Vector3>>;
+    showOrbitTrails: boolean;
+    positions: Readonly<Record<SceneBody, THREE.Vector3> & { Pluto?: THREE.Vector3 }>;
     sunLightRef: React.RefObject<THREE.DirectionalLight | null>;
 }) {
     const [hoveredName, setHoveredName] = useState<string | null>(null);
-    const orbitAnchor = orbitMonthAnchor(simDate);
+    const orbitAnchor = showOrbitTrails ? orbitMonthAnchor(simDate) : null;
     const orbitTrails = useOrbitTrails(orbitAnchor);
 
     // Load Textures
@@ -125,7 +161,13 @@ export function Planets({ simDate, positions, sunLightRef }: {
                 </group>
             ))}
 
-            {planetMeshes.map(({ name }) => (
+            {positions.Pluto && (
+                <Suspense fallback={null}>
+                    <Pluto position={positions.Pluto} />
+                </Suspense>
+            )}
+
+            {orbitAnchor !== null && planetMeshes.map(({ name }) => (
                 <PlanetOrbit key={name} name={name} anchor={orbitAnchor} trail={orbitTrails?.[name]} />
             ))}
         </group>

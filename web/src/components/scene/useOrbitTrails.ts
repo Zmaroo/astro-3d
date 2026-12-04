@@ -3,28 +3,29 @@
 import { useEffect, useState } from "react";
 import { fetchOrbitTrails, orbitTrailsAt, type OrbitTrailBatch } from "@/lib/orbitTrails";
 
-export function useOrbitTrails(anchor: number): OrbitTrailBatch["trails"] | undefined {
+export function useOrbitTrails(anchor: number | null): OrbitTrailBatch["trails"] | undefined {
     const [batches, setBatches] = useState<OrbitTrailBatch[]>([]);
-    const current = orbitTrailsAt(batches, anchor);
+    const current = anchor === null ? undefined : orbitTrailsAt(batches, anchor);
 
     useEffect(() => {
-        if (current || !Number.isFinite(anchor)) return;
-        const year = new Date(anchor).getUTCFullYear();
+        if (anchor === null || current || !Number.isFinite(anchor)) return;
+        const requestedAnchor = anchor;
+        const year = new Date(requestedAnchor).getUTCFullYear();
         if (year < 1 || year > 9999) return;
         const controller = new AbortController();
 
         async function loadTrails() {
             try {
-                const batch = await fetchOrbitTrails(anchor, controller.signal);
+                const batch = await fetchOrbitTrails(requestedAnchor, controller.signal);
                 if (!controller.signal.aborted) {
-                    setBatches((known) => [batch, ...known.filter((entry) => entry.anchor !== anchor)].slice(0, 4));
+                    setBatches((known) => [batch, ...known.filter((entry) => entry.anchor !== requestedAnchor)].slice(0, 4));
                 }
             } catch {
                 if (!controller.signal.aborted) timer = setTimeout(loadTrails, 5_000);
             }
         }
 
-        // Briefly defer scrubs and stop fetching when a different month is selected.
+        // Defer scrubs and stop fetching when the month changes or trails are hidden.
         let timer = setTimeout(loadTrails, 120);
         return () => {
             clearTimeout(timer);

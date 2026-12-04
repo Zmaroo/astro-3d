@@ -93,11 +93,25 @@ Use the **Asteroids** control in the animated scene to enable the four moving bo
 
 With both services running, `npm test` exercises the natal routes, scene batches and interpolation, DST transitions, chart angles, clockwise polar fixtures, and the configured asteroid data. Set `ASTRO_3D_TEST_URL` if Next.js is running on a nondefault port. Run `.venv/bin/python -m unittest discover -s ephemeris_service` with the same kernel settings to exercise the service directly.
 
+## Explore sky
+
+Use **Explore sky** to find stars, galaxies, nebulae, black holes, a nearby exoplanet system, and moving Solar System bodies. Fixed markers follow the catalog directions and share the Milky Way’s frame. The nearby stars view plots a subset around the Sun in light-years. The [celestial source ledger](CELESTIAL_SOURCES.md) records positions, distances, and image credits.
+
+The existing speed controls advance the simulation clock for the animated planets. Select a planet in **Explore sky** to follow its rendered position, then use **Back to Earth** to restore the Earth-centered view. The scene requests optional Pluto samples from the same service and uses the Pluto system barycenter from DE440. Earlier services and browser-only mode still supply the original scene bodies. [Pluto source ledger](PLUTO_SOURCES.md)
+
 ## Orbit trails
+
+Orbit trails are off by default. Select **Orbit trails** (shown as **Orbits** on smaller screens) next to **Explore sky** to draw them. The browser requests the trail data only while the option is on.
 
 `POST /api/natal/orbit-trails` takes an `anchor` at midnight UTC on the first day of the simulation month. It returns one DE440 trail per planet from Mercury through Neptune. Each trail spans one orbital period around the anchor and contains simultaneous Earth-centered positions in AU, expressed in the standard true ecliptic at the anchor. The midpoint is sampled exactly and supplies the trail label position. The engine samples the outer trails at intervals of 30 days or less to show their geocentric retrograde motion.
 
 The browser keeps four monthly batches and uses one only when its anchor matches the selected month. It draws the browser-calculated trail for each planet while its engine trail is pending, the service is unavailable, or part of that planet's trail falls outside kernel coverage.
+
+The drawn lines connect sample points with straight segments and compress distances for display. They illustrate the geometric path relative to Earth's center.
+
+For the January 2024 anchor, five engine vertices per planet agreed with matched Horizons DE441 vectors to within 1.03 m across all 35 samples. The comparison uses the Earth geocenter (399), geometric ICRF vectors at matched TDB times, and targets 199, 299, and planetary system barycenters 4–8. Vertex indices are the rounded products of the anchor index and 0.6, 0.8, 1.0, 1.2, and 1.4. [JPL Horizons vector API](https://ssd-api.jpl.nasa.gov/doc/horizons.html)
+
+For the December 2026 anchor, direct DE440 positions at the midpoints of all 3,970 segments differed from the nearest direction on the drawn segments by up to 0.202°, measured from Earth's center. The browser fallback differed from engine directions by up to 2.46° on the January 2024 trails at matching vertex times. These are sampled checks against the reference, using the same kernel for the December segment comparison.
 
 ## Learn More
 

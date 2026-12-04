@@ -1,12 +1,26 @@
 export type SceneVector = [number, number, number];
 export const SCENE_BODIES = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"] as const;
 export type SceneBody = typeof SCENE_BODIES[number];
-export type ScenePlanetPositions = Record<SceneBody, SceneVector>;
-type ScenePlanetSamples = Record<SceneBody, SceneVector[]>;
+export type ScenePlanetPositions = Record<SceneBody, SceneVector> & { Pluto?: SceneVector };
+export type SceneRotation = [SceneVector, SceneVector, SceneVector];
+type RequiredScenePlanetSamples = Record<SceneBody, SceneVector[]>;
+type ScenePlanetSamples = RequiredScenePlanetSamples & { Pluto?: SceneVector[] };
+
+export interface SceneSkyRotation {
+    start: SceneRotation;
+    end: SceneRotation;
+    fraction: number;
+}
+
+interface ScenePlanetState {
+    positions: ScenePlanetPositions;
+    skyRotation: SceneSkyRotation | null;
+}
 
 export interface ScenePlanetWindow {
     start: number;
     positions: ScenePlanetSamples;
+    icrsToEcliptic?: [SceneRotation, SceneRotation];
 }
 
 const MINUTE_MS = 60_000;
@@ -34,11 +48,15 @@ function isSceneVector(value: unknown): value is SceneVector {
         && value.every((axis: unknown) => typeof axis === "number" && Number.isFinite(axis));
 }
 
+function isSceneRotation(value: unknown): value is SceneRotation {
+    return Array.isArray(value) && value.length === 3 && value.every(isSceneVector);
+}
+
 function isSampleList(value: unknown): value is SceneVector[] {
     return Array.isArray(value) && value.length === SAMPLE_COUNT && value.every(isSceneVector);
 }
 
-function isSampleSet(value: unknown): value is ScenePlanetSamples {
+function isSampleSet(value: unknown): value is RequiredScenePlanetSamples & Record<string, unknown> {
     return isRecord(value) && SCENE_BODIES.every((body) => isSampleList(value[body]));
 }
 
@@ -46,7 +64,7 @@ export async function fetchScenePlanetWindow(start: number, signal: AbortSignal)
     const response = await fetch("/api/natal/scene-positions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start: new Date(start).toISOString(), stepMinutes: STEP_MINUTES, count: SAMPLE_COUNT }),
+        body: JSON.stringify({ start: new Date(start).toISOString(), stepMinutes: STEP_MINUTES, count: SAMPLE_COUNT, includePluto: true }),
         signal,
     });
     const result: unknown = await response.json();
@@ -56,7 +74,15 @@ export async function fetchScenePlanetWindow(start: number, signal: AbortSignal)
         throw new Error("Invalid scene position batch.");
     }
 
-    return { start, positions: result.positions };
+    const { Pluto: pluto, ...requiredPositions } = result.positions;
+    const positions = isSampleList(pluto) ? { ...requiredPositions, Pluto: pluto } : requiredPositions;
+    const rotations = result.icrsToEcliptic;
+    const window: ScenePlanetWindow = { start, positions };
+    if (Array.isArray(rotations) && rotations.length === 2
+        && isSceneRotation(rotations[0]) && isSceneRotation(rotations[1])) {
+        window.icrsToEcliptic = [rotations[0], rotations[1]];
+    }
+    return window;
 }
 
 function interpolate(before: SceneVector, after: SceneVector, fraction: number): SceneVector {
@@ -71,9 +97,9 @@ function completePositions(positions: Partial<ScenePlanetPositions>): positions 
     return SCENE_BODIES.every((body) => positions[body] !== undefined);
 }
 
-export function scenePlanetPositionsAt(windows: ScenePlanetWindow[], epoch: number): ScenePlanetPositions | null {
+export function scenePlanetPositionsAt(windows: ScenePlanetWindow[], epoch: number): ScenePlanetState | null {
     if (!Number.isFinite(epoch)) return null;
-    for (const { start, positions } of windows) {
+    for (const { start, positions, icrsToEcliptic } of windows) {
         const offset = (epoch - start) / STEP_MS;
         if (offset < 0 || offset > SAMPLE_COUNT - 1) continue;
         const index = Math.floor(offset);
@@ -86,7 +112,21 @@ export function scenePlanetPositionsAt(windows: ScenePlanetWindow[], epoch: numb
             if (!before || !after) break;
             result[body] = fraction === 0 ? before : interpolate(before, after, fraction);
         }
-        if (completePositions(result)) return result;
+        if (completePositions(result)) {
+            const plutoBefore = positions.Pluto?.[index];
+            const plutoAfter = positions.Pluto?.[nextIndex];
+            if (plutoBefore && plutoAfter) {
+                result.Pluto = fraction === 0 ? plutoBefore : interpolate(plutoBefore, plutoAfter, fraction);
+            }
+            return {
+                positions: result,
+                skyRotation: icrsToEcliptic ? {
+                    start: icrsToEcliptic[0],
+                    end: icrsToEcliptic[1],
+                    fraction: offset / (SAMPLE_COUNT - 1),
+                } : null,
+            };
+        }
     }
     return null;
 }

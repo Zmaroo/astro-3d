@@ -9,6 +9,7 @@ export const SCENE_CONFIG = {
         Uranus: { scale: 1.8, color: "#4FD0E7" },
         Neptune: { scale: 1.8, color: "#7093DB" },
     },
+    pluto: { scale: 0.28 },
     // Earth Rotation
     earth: {
         rotationOffset: 0, // Empirical correction to align textures with ECI frame
@@ -17,7 +18,6 @@ export const SCENE_CONFIG = {
     // Background
     starField: {
         radius: 400, // Background sphere radius
-        rotation: [Math.PI / 3, 0, Math.PI / 2] as [number, number, number], // 60 deg tilt for Galactic Plane approx
     },
     // Layout
     zodiacRadius: 60,
