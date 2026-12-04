@@ -18,7 +18,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 import chart_ephemeris
 from chart_ephemeris import (
     ChartResult,
-    DerivedPoint,
     Ephemeris,
     KernelCoverageError,
     KochUnavailable,
@@ -26,7 +25,6 @@ from chart_ephemeris import (
     QuadrantHousesUnavailable,
 )
 from chart_ephemeris.ayanamsa import Ayanamsa, Zodiac
-from chart_ephemeris.derived_points import DERIVED_POINTS
 from chart_ephemeris.engine import HouseSystem
 from chart_ephemeris.fixed_stars import load_fixed_star_catalog
 from chart_ephemeris.timescale import (
@@ -45,7 +43,7 @@ from skyfield.functions import mxv
 from skyfield.timelib import Time, julian_day
 
 if TYPE_CHECKING:
-    from chart_ephemeris import EclipticFrame
+    from chart_ephemeris import DerivedPoint, EclipticFrame
 
 ENGINE_VERSION = "0.26.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
@@ -255,7 +253,10 @@ def _requested_fixed_stars(payload: dict[str, object]) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _requested_derived_points(payload: dict[str, object]) -> tuple[DerivedPoint, ...]:
+def _requested_derived_points(payload: dict[str, object]) -> tuple["DerivedPoint", ...]:
+    # Let main() report the required upgrade before importing the v0.26 API.
+    from chart_ephemeris.derived_points import DERIVED_POINTS
+
     names = payload.get("derivedPoints", [])
     if (
         not isinstance(names, list)
@@ -267,7 +268,7 @@ def _requested_derived_points(payload: dict[str, object]) -> tuple[DerivedPoint,
             "invalid_derived_points",
             "Choose any of Mean Black Moon Lilith, Vertex, and Part of Fortune once each.",
         )
-    return tuple(cast(DerivedPoint, name) for name in names)
+    return tuple(cast("DerivedPoint", name) for name in names)
 
 
 def _resolved_instant(raw_instant: object) -> datetime:
