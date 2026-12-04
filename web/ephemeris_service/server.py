@@ -785,6 +785,8 @@ def calculate_scene_positions(
         "stepMinutes": step_minutes,
         "count": count,
         "positions": positions,
+        # Use the same frame for distant sky directions as for the bodies.
+        "icrsToEcliptic": (rotation[:, :, 0].tolist(), rotation[:, :, -1].tolist()),
     }
 
 

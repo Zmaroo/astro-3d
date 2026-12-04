@@ -17,7 +17,6 @@ export const SCENE_CONFIG = {
     // Background
     starField: {
         radius: 400, // Background sphere radius
-        rotation: [Math.PI / 3, 0, Math.PI / 2] as [number, number, number], // 60 deg tilt for Galactic Plane approx
     },
     // Layout
     zodiacRadius: 60,

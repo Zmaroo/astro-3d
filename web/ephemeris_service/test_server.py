@@ -443,6 +443,7 @@ class ChartServiceTest(RunningChartServiceTest):
                 status, batch = self._post("scene-positions", payload)
                 self.assertEqual(status, HTTPStatus.OK)
                 positions = batch.pop("positions")
+                start_rotation, end_rotation = batch.pop("icrsToEcliptic")
                 self.assertEqual(batch, payload)
                 self.assertEqual(
                     set(positions),
@@ -458,6 +459,12 @@ class ChartServiceTest(RunningChartServiceTest):
                         if instant.year < 1972
                         else UTC_TIMESCALE.from_datetime(instant)
                     )
+                    if index in (0, 2):
+                        matrix = start_rotation if index == 0 else end_rotation
+                        reference = ecliptic_frame.rotation_at(epoch).tolist()
+                        for actual_row, reference_row in zip(matrix, reference, strict=True):
+                            for actual, expected in zip(actual_row, reference_row, strict=True):
+                                self.assertAlmostEqual(actual, expected, places=14)
                     chart = self.engine.calculate_julian_date(
                         float(epoch.whole),
                         0,
