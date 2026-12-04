@@ -22,11 +22,13 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, install the private Chart Ephemeris v0.25.1 wheel into a Python 3.12+ virtual environment. Download the wheel and verify it against the release’s `SHA256SUMS`. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Chart Ephemeris v0.25.1 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.25.1)
+From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.26.0 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/d7217c743347965e6365fa76d40f27c115dc7878)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install /path/to/chart_ephemeris-0.25.1-py3-none-any.whl
+.venv/bin/python -m pip wheel --no-deps --wheel-dir .venv/wheels \
+  'git+https://github.com/Zmaroo/chart-ephemeris.git@d7217c743347965e6365fa76d40f27c115dc7878'
+.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.26.0-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -78,12 +80,18 @@ Select any of eight optional bright stars on the natal chart form. Set `CHART_EP
 
 The natal API reads selections from `fixedStars` and returns `fixedStarLongitudes` in the chart’s chosen zodiac and frame. It lists requested stars missing from the local catalog in `unavailableFixedStars`. Whole charts remain available without a catalog. The natal form requests `includeSpeeds: true` to receive `planetLongitudeSpeeds` in degrees per TT day. A negative rate marks retrograde motion for the chart’s selected zodiac and frame. Asteroid rates continue to be returned with their positions.
 
+## Optional calculated points
+
+Select **Mean Black Moon Lilith**, **Vertex**, and **Part of Fortune** on the birth chart form. Available points get a sign, degree, house, and aspects. Fortune shows whether the engine used the day or night formula. When the geometry leaves the Vertex undefined, the chart shows it as unavailable. Selections carry over to shared charts and historical timing alternatives. [Engine conventions and benchmarks](https://github.com/Zmaroo/chart-ephemeris/blob/d7217c743347965e6365fa76d40f27c115dc7878/README.md#derived-natal-points)
+
+The natal API accepts `derivedPoints` with any of `mean-black-moon-lilith`, `vertex`, and `part-of-fortune`. Its response and calculated timing alternatives include `derivedPointLongitudes` for the selected IDs. An undefined point is `null`. `partOfFortuneSect` gives `day` or `night` when Fortune was requested.
+
 ## Asteroids
 
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install "/path/to/chart_ephemeris-0.25.1-py3-none-any.whl[asteroids]"
+.venv/bin/python -m pip install '.venv/wheels/chart_ephemeris-0.26.0-py3-none-any.whl[asteroids]'
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server

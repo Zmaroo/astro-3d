@@ -43,9 +43,9 @@ from skyfield.functions import mxv
 from skyfield.timelib import Time, julian_day
 
 if TYPE_CHECKING:
-    from chart_ephemeris import EclipticFrame
+    from chart_ephemeris import DerivedPoint, EclipticFrame
 
-ENGINE_VERSION = "0.25.1"
+ENGINE_VERSION = "0.26.0"
 DE440_SHA256 = "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5"
 DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
@@ -251,6 +251,24 @@ def _requested_fixed_stars(payload: dict[str, object]) -> tuple[str, ...]:
     ):
         raise _invalid("invalid_fixed_stars", "Choose supported fixed stars once each.")
     return tuple(names)
+
+
+def _requested_derived_points(payload: dict[str, object]) -> tuple["DerivedPoint", ...]:
+    # Let main() report the required upgrade before importing the v0.26 API.
+    from chart_ephemeris.derived_points import DERIVED_POINTS
+
+    names = payload.get("derivedPoints", [])
+    if (
+        not isinstance(names, list)
+        or len(names) > len(DERIVED_POINTS)
+        or any(not isinstance(name, str) or name not in DERIVED_POINTS for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise _invalid(
+            "invalid_derived_points",
+            "Choose any of Mean Black Moon Lilith, Vertex, and Part of Fortune once each.",
+        )
+    return tuple(cast("DerivedPoint", name) for name in names)
 
 
 def _resolved_instant(raw_instant: object) -> datetime:
@@ -472,6 +490,10 @@ def _chart_snapshot(
         result["unavailableFixedStars"] = [
             name for name in requested_stars if name not in chart.fixed_star_longitudes
         ]
+    if chart.derived_point_longitudes:
+        result["derivedPointLongitudes"] = chart.derived_point_longitudes
+    if chart.part_of_fortune_sect is not None:
+        result["partOfFortuneSect"] = chart.part_of_fortune_sect
     return result
 
 
@@ -547,6 +569,7 @@ def calculate_chart(
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
     requested_asteroids = _requested_asteroids(payload)
     requested_stars = _requested_fixed_stars(payload)
+    derived_points = _requested_derived_points(payload)
     fixed_stars = tuple(name for name in requested_stars if name in available_fixed_stars)
     include_speeds = payload.get("includeSpeeds", False)
     if not isinstance(include_speeds, bool):
@@ -598,6 +621,7 @@ def calculate_chart(
                 lunar_nodes=lunar_nodes,
                 asteroid_names=asteroid_names,
                 fixed_stars=fixed_stars,
+                derived_points=derived_points,
                 include_speeds=include_speeds or bool(asteroid_names),
                 skip_unavailable_asteroids=True,
             )

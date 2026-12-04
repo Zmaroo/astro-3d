@@ -3,6 +3,7 @@ import { getAllPlanetsEci, type PlanetName } from "./ephemeris";
 import type { NatalChartResponse, NatalLunarNodes } from "./natalChart";
 import { NATAL_SMALL_BODY_NAMES, type NatalSmallBodyName, type NatalSmallBodyPositions } from "./asteroids";
 import { FIXED_STAR_NAMES, type FixedStarName } from "./fixedStars";
+import { DERIVED_POINTS, type DerivedPointId, type FortuneSect } from "./derivedPoints";
 
 export const ZODIAC_SIGNS = [
     "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
@@ -45,10 +46,14 @@ export interface ChartResult {
     };
     asteroids?: (ChartPosition & { name: NatalSmallBodyName; speed: number })[];
     fixedStars?: (ChartPosition & { name: FixedStarName })[];
+    derivedPoints?: (ChartPosition & { id: DerivedPointId; name: string })[];
+    partOfFortuneSect?: FortuneSect;
 }
 
 type ChartPosition = Pick<PlanetData, "lon" | "sign" | "signDegree" | "house">;
-type NatalAspectPositions = Pick<NatalChartResponse, "planetLongitudeSpeeds" | "fixedStarLongitudes">;
+type NatalAspectPositions = Pick<NatalChartResponse,
+    "planetLongitudeSpeeds" | "fixedStarLongitudes" | "derivedPointLongitudes" | "partOfFortuneSect"
+>;
 
 const LIVE_ASPECT_PLANETS = ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn"] as const;
 const MAJOR_ASPECTS: readonly { type: AspectData["type"]; angle: number; orb: number }[] = [
@@ -280,10 +285,19 @@ export function chartFromPositions(
             if (longitude === undefined || !Number.isFinite(longitude)) return [];
             return [{ name, ...projectPosition(normalizeChartDegrees(longitude)) }];
         });
+        chart.derivedPoints = DERIVED_POINTS.flatMap(({ id, label }) => {
+            const longitude = natal.derivedPointLongitudes?.[id];
+            if (typeof longitude !== "number" || !Number.isFinite(longitude)) return [];
+            return [{ id, name: label, ...projectPosition(normalizeChartDegrees(longitude)) }];
+        });
+        if (chart.derivedPoints.some(({ id }) => id === "part-of-fortune")) {
+            chart.partOfFortuneSect = natal.partOfFortuneSect;
+        }
         const points = [
             ...planets,
             ...(chart.asteroids ?? []),
             ...chart.fixedStars,
+            ...chart.derivedPoints,
             { name: "Ascendant", lon: chart.ascendant },
             { name: "Midheaven", lon: chart.midheaven },
         ];

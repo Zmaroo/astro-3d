@@ -33,6 +33,7 @@ function housePlacements(chart: ChartResult) {
     }
     for (const { name, house } of chart.asteroids ?? []) placements.set(name, house);
     for (const { name, house } of chart.fixedStars ?? []) placements.set(name, house);
+    for (const { name, house } of chart.derivedPoints ?? []) placements.set(name, house);
     return placements;
 }
 
@@ -58,7 +59,9 @@ export default function ChartTimingComparison({ current, alternative }: {
     const ascendantChange = angularDifference(current.ascendant, alternative.chart.ascendant);
     const currentSign = getZodiacSign(current.ascendant).sign;
     const alternativeSign = getZodiacSign(alternative.chart.ascendant).sign;
-    const chartChanges = currentSign !== alternativeSign || ascendantChange >= 1 || houseChanges.length > 0;
+    const alternativeSect = alternative.chart.partOfFortuneSect;
+    const fortuneSectChanges = current.partOfFortuneSect && alternativeSect && current.partOfFortuneSect !== alternativeSect;
+    const chartChanges = currentSign !== alternativeSign || ascendantChange >= 1 || houseChanges.length > 0 || fortuneSectChanges;
     const ut1Offset = `${alternative.ut1OffsetSeconds > 0 ? "+" : ""}${alternative.ut1OffsetSeconds.toFixed(3)} s`;
 
     return (
@@ -93,6 +96,9 @@ export default function ChartTimingComparison({ current, alternative }: {
                     {houseChanges.map(({ name, message }) => <li key={name}>{message}</li>)}
                 </ul>
             ) : <p className="text-sm text-neutral-400">No house placement changes</p>}
+            {fortuneSectChanges && (
+                <p className="text-sm text-neutral-300">Part of Fortune changes to the {alternativeSect} formula.</p>
+            )}
             <Link href={alternative.href} className="inline-block text-sm font-semibold text-purple-300 hover:text-purple-200">
                 Open chart with {alternative.label}
             </Link>
