@@ -56,7 +56,15 @@ export interface NatalApiError {
 }
 
 export type HistoricalCalendar = "gregorian" | "julian";
-export type HistoricalScale = "ut1" | "tt";
+
+export const HISTORICAL_TIME_SCALES = [
+    { id: "ut1", label: "UT1 (Earth rotation)" },
+    { id: "tt", label: "TT (Terrestrial Time)" },
+    { id: "local-mean", label: "Local mean solar time" },
+    { id: "local-apparent", label: "Local apparent solar time" },
+] as const;
+
+export type HistoricalScale = typeof HISTORICAL_TIME_SCALES[number]["id"];
 
 export const HISTORICAL_DELTA_T_MODELS = [
     { id: "de441-adjusted", label: "DE441-adjusted" },
@@ -85,7 +93,7 @@ export function isHistoricalCalendar(value: unknown): value is HistoricalCalenda
 }
 
 export function isHistoricalScale(value: unknown): value is HistoricalScale {
-    return value === "ut1" || value === "tt";
+    return HISTORICAL_TIME_SCALES.some(({ id }) => id === value);
 }
 
 const HISTORICAL_DATE_TIME = /^[+-]?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/;
@@ -122,6 +130,16 @@ interface NatalChartFields {
     deltaTSeconds: number;
 }
 
+export type HistoricalTimingAlternative = {
+    scale: HistoricalScale;
+    deltaTModel: HistoricalDeltaTModel;
+} & (
+    | ({ status: "calculated"; ut1OffsetSeconds: number } & Pick<NatalChartFields,
+        "deltaTSeconds" | "ascendant" | "midheaven" | "longitudes" | "houseCusps" | "lunarNodes" | "asteroids" | "unavailableAsteroids"
+    >)
+    | { status: "unavailable"; code: string; message: string }
+);
+
 export type NatalChartResponse = NatalChartFields & (
     | {
         instant: string;
@@ -133,6 +151,7 @@ export type NatalChartResponse = NatalChartFields & (
         historical: HistoricalEpoch;
         instant?: never;
         deltaTModel: HistoricalDeltaTModel;
-        timePolicy: "historical-tt" | "historical-ut1";
+        timePolicy: `historical-${HistoricalScale}`;
+        timingSensitivity?: { alternatives: HistoricalTimingAlternative[] };
     }
 );
