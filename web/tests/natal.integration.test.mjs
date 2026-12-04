@@ -67,7 +67,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     ]);
     assert.equal(wholeSign.status, 200);
     assert.equal(placidus.status, 200);
-    assert.equal(wholeSign.response.engineVersion, "0.26.0");
+    assert.equal(wholeSign.response.engineVersion, "0.27.0");
     assert.equal(wholeSign.response.eclipticFrame, "standard");
     assert.equal(wholeSign.response.kernel.name, "DE440");
     assert.equal(wholeSign.response.deltaTModel, "default");
@@ -81,6 +81,27 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.notEqual(wholeSign.response.midheaven, wholeSign.response.houseCusps[9]);
     assert.ok(Math.abs(wholeSign.response.ascendant - placidus.response.ascendant) < 1e-9);
     assert.ok(Math.abs(wholeSign.response.midheaven - placidus.response.midheaven) < 1e-9);
+});
+
+test("The added house systems calculate distinct cusps for the same natal chart", async () => {
+    const input = { instant, ...denver, zodiac: "lahiri" };
+    const charts = {};
+    for (const houseSystem of ["equal-mc", "vehlow", "porphyry", "sripati"]) {
+        const chart = await natalRequest("chart", { ...input, houseSystem });
+        assert.equal(chart.status, 200, JSON.stringify(chart.response));
+        assert.equal(chart.response.houseSystem, houseSystem);
+        assert.equal(chart.response.zodiac, input.zodiac);
+        assert.equal(chart.response.houseCusps.length, 12);
+        charts[houseSystem] = chart.response;
+    }
+
+    const equalMc = charts["equal-mc"];
+    assert.ok(Math.abs(equalMc.houseCusps[9] - equalMc.midheaven) < 1e-9);
+    assert.ok(Math.abs((charts.vehlow.ascendant - charts.vehlow.houseCusps[0] + 360) % 360 - 15) < 1e-9);
+    assert.notDeepEqual(charts.sripati.houseCusps, charts.porphyry.houseCusps);
+    for (const houseSystem of ["vehlow", "porphyry", "sripati"]) {
+        assert.deepEqual(charts[houseSystem].longitudes, equalMc.longitudes);
+    }
 });
 
 test("Natal charts forward each zodiac and return Pluto and lunar illumination", async () => {

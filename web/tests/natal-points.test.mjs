@@ -170,7 +170,10 @@ test("The comparison respects the local service queue and retains every house sy
     });
     const rows = await loadHouseComparison(input, new AbortController().signal);
     assert.equal(peak, 1);
-    assert.deepEqual(rows.map(({ id }) => id), ["placidus", "equal", "whole-sign", "porphyry", "koch", "regiomontanus", "campanus"]);
+    assert.deepEqual(rows.map(({ id }) => id), [
+        "placidus", "equal", "equal-mc", "vehlow", "whole-sign",
+        "porphyry", "sripati", "koch", "regiomontanus", "campanus",
+    ]);
     assert.equal(rows[0].status, "unavailable");
-    assert.equal(rows.filter(({ status }) => status === "ready").length, 6);
+    assert.equal(rows.filter(({ status }) => status === "ready").length, 9);
 });

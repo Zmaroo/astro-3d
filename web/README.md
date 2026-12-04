@@ -22,13 +22,13 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.26.0 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/d7217c743347965e6365fa76d40f27c115dc7878)
+From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.27.0 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/c2fb54fe0bb1d16f2f6e5264fdbf74419d7bdef5)
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip wheel --no-deps --wheel-dir .venv/wheels \
-  'git+https://github.com/Zmaroo/chart-ephemeris.git@d7217c743347965e6365fa76d40f27c115dc7878'
-.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.26.0-py3-none-any.whl
+  'git+https://github.com/Zmaroo/chart-ephemeris.git@c2fb54fe0bb1d16f2f6e5264fdbf74419d7bdef5'
+.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.27.0-py3-none-any.whl
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
@@ -39,6 +39,8 @@ Enter the local birth time and the birthplace's IANA zone, such as `America/Denv
 Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the birth chart form. Shared links preserve the choice in `zodiac`. Links and API requests that omit it use Tropical. The chart API accepts `"tropical"`, `"lahiri"`, and `"fagan-bradley"`. The results include Pluto's placement and show the engine's `moonFraction` as the percentage of the Moon's visible disk illuminated at the birth instant.
 
 The natal chart can optionally show mean or true North and South Nodes. A chart request can include `lunarNodes` with the value `"mean"` or `"true"`. The service returns the selected `model` and the `north` and `south` longitudes under `lunarNodes`. Longitudes are in degrees, and the two nodes are 180° apart.
+
+Open **Compare house systems** from the chart result to see all ten systems for the same birth instant and settings. Use the wheel selectors to compare any two available systems. **Equal MC**, **Vehlow**, and **Sripati** are also available in the natal form’s **House system** selector. The comparison keeps unavailable systems in the table and explains why a calculation could not be shown.
 
 ## Live position panel
 
@@ -91,7 +93,7 @@ The natal API accepts `derivedPoints` with any of `mean-black-moon-lilith`, `ver
 To enable Ceres, Pallas, Juno, and Vesta, install the asteroid extra and point the service to the pinned Horizons files `ceres.bsp`, `pallas.bsp`, `juno.bsp`, and `vesta.bsp`. Copy the retained files identified by the fingerprints in the engine's manifest. The service checks these fingerprints at startup. Omit the directory setting for charts without asteroid data. [Pinned Horizons kernel manifest](https://github.com/Zmaroo/chart-ephemeris/blob/dc9cfa79fcafe07c13d0feffc78cdd08b8930edb/ephemeris-provenance/evidence/2026-12-01/asteroid-v0.3-kernels.json)
 
 ```bash
-.venv/bin/python -m pip install '.venv/wheels/chart_ephemeris-0.26.0-py3-none-any.whl[asteroids]'
+.venv/bin/python -m pip install '.venv/wheels/chart_ephemeris-0.27.0-py3-none-any.whl[asteroids]'
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp \
 CHART_EPHEMERIS_ASTEROID_DIR=/path/to/asteroid-kernels \
 .venv/bin/python -m ephemeris_service.server

@@ -19,8 +19,11 @@ export function appendNatalPoints(query: URLSearchParams, selection: NatalPointS
 export const HOUSE_SYSTEMS = [
     { id: "placidus", label: "Placidus" },
     { id: "equal", label: "Equal" },
+    { id: "equal-mc", label: "Equal MC" },
+    { id: "vehlow", label: "Vehlow" },
     { id: "whole-sign", label: "Whole Sign" },
     { id: "porphyry", label: "Porphyry" },
+    { id: "sripati", label: "Sripati" },
     { id: "koch", label: "Koch" },
     { id: "regiomontanus", label: "Regiomontanus" },
     { id: "campanus", label: "Campanus" },
