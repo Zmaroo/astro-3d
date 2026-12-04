@@ -186,7 +186,7 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
                     <div>
                         <h3 className="font-semibold text-neutral-200">Compare timing assumptions</h3>
                         <p className="mt-1 text-sm text-neutral-400">
-                            These alternatives show how timing assumptions affect the chart. A change is marked when the Ascendant moves at least 1° or crosses a sign boundary, or a point changes house.
+                            The comparison flags Ascendant sign changes, Ascendant shifts of at least 1°, and changes in house placement or point availability.
                         </p>
                     </div>
                     {alternatives.map((alternative) => {

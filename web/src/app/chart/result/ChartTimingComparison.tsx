@@ -39,10 +39,16 @@ export default function ChartTimingComparison({ current, alternative }: {
     current: ChartResult;
     alternative: TimingOutcome;
 }) {
+    const currentHouses = housePlacements(current);
     const alternativeHouses = housePlacements(alternative.chart);
-    const houseChanges = [...housePlacements(current)].flatMap(([name, from]) => {
+    const points = new Set([...currentHouses.keys(), ...alternativeHouses.keys()]);
+    const houseChanges = [...points].flatMap((name) => {
+        const from = currentHouses.get(name);
         const to = alternativeHouses.get(name);
-        return to === undefined || to === from ? [] : [{ name, from, to }];
+        if (from === to) return [];
+        if (from === undefined) return [{ name, message: `${name} is available in house ${to}` }];
+        if (to === undefined) return [{ name, message: `${name} is unavailable with this timing` }];
+        return [{ name, message: `${name} moves from house ${from} to ${to}` }];
     });
     const cuspChanges = current.houses.map(({ degree }, index) => (
         angularDifference(degree, alternative.chart.houses[index].degree)
@@ -82,10 +88,8 @@ export default function ChartTimingComparison({ current, alternative }: {
                 </div>
             </dl>
             {houseChanges.length > 0 ? (
-                <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-300" aria-label="House placement changes">
-                    {houseChanges.map(({ name, from, to }) => (
-                        <li key={name}>{name} moves from house {from} to {to}</li>
-                    ))}
+                <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-300" aria-label="House placement and availability changes">
+                    {houseChanges.map(({ name, message }) => <li key={name}>{message}</li>)}
                 </ul>
             ) : <p className="text-sm text-neutral-400">No house placement changes</p>}
             <Link href={alternative.href} className="inline-block text-sm font-semibold text-purple-300 hover:text-purple-200">
