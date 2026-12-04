@@ -202,7 +202,7 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["instant"], "2000-01-15T19:00:00Z")
         self.assertEqual(chart["timePolicy"], "utc-to-tt")
         self.assertEqual(chart["houseSystem"], "whole-sign")
-        self.assertEqual(chart["engineVersion"], "0.29.0")
+        self.assertEqual(chart["engineVersion"], "0.29.1")
         self.assertEqual(chart["eclipticFrame"], "standard")
         self.assertEqual(chart["positionMode"], "apparent")
         self.assertEqual(chart["observer"], "geocentric")
