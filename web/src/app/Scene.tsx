@@ -1,7 +1,7 @@
 "use client";
 
-import { Canvas } from "@react-three/fiber";
-import { OrbitControls, Stars } from "@react-three/drei";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { OrbitControls, useTexture } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
 import { useRef, useState } from "react";
@@ -29,38 +29,6 @@ function getRenderPositions(positions: ScenePlanetPositions | null, simDate: Dat
         body, new THREE.Vector3(...eclipticToScenePosition(positions[body])),
     ])) as RenderPositions;
 }
-
-function Moon({ simDate }: { simDate: Date }) {
-    // Moon is small enough to keep here or extract if needed.
-    // For now, let's keep it here or extract? 
-    // Let's implement it here properly first, or usage of getVisualPosition logic might be needed.
-    // getVisualPosition was duplicated in Planets. Can we use a util?
-    // Let's rewrite Moon simply.
-    // Wait, Planets and Earth have logic. Moon logic is simple.
-    // Let's keep Moon here for now to avoid over-engineering, 
-    // or better, create Moon.tsx since we are refactoring.
-
-    // Actually, I'll put Moon in Scene.tsx for now to save 1 file creation, 
-    // but better to be consistent. 
-    // Let's assume I'll just keep it here as it's simple.
-
-    const moonRef = useRef<THREE.Mesh>(null!);
-    // Texture loading for just moon?
-    // We can use standard useTexture or just color for simplified moon if texture unused?
-    // The original code passed texture.
-
-    // Re-implementing simplified moon:
-    return (
-        <mesh ref={moonRef} castShadow receiveShadow>
-            <sphereGeometry args={[0.27, 64, 64]} />
-            <meshStandardMaterial color="#888" roughness={0.9} />
-        </mesh>
-    );
-}
-
-// Rewriting Moon properly with texture and position update
-import { useFrame } from "@react-three/fiber";
-import { useTexture } from "@react-three/drei";
 
 function MoonWithLogic({ position }: { position: THREE.Vector3 }) {
     const [hovered, setHovered] = useState(false);
@@ -113,7 +81,6 @@ function SceneContent({ simDate, planetPositions, asteroidPositions, selectedAst
     return (
         <>
             <color attach="background" args={["#000"]} />
-            {/* Stars replaced by Milky Way StarField */}
             <StarField />
 
             <ambientLight intensity={0.05} />

@@ -43,7 +43,7 @@ export function Earth({ sunLight, simDate }: { sunLight: React.RefObject<THREE.D
         }
     );
 
-    useFrame(({ camera }, delta) => {
+    useFrame(({ camera }) => {
         // Earth rotation linked to Sidereal Time
         const jd = toJulianDay(simDate);
         const gst = getGST(jd);
