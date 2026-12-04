@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { SKY_MAP, SKY_OBSERVATIONS, type HubbleView, type SkyObservationId } from "@/lib/skyObservations";
@@ -79,7 +80,13 @@ export function SkyObservationControls({ open, selected, onToggle, onLocate }: {
     }, [open, onToggle]);
 
     return (
-        <div className="fixed top-4 right-16 z-[51] text-white sm:right-36">
+        <div className="fixed top-4 right-16 z-[51] flex items-center gap-2 text-white sm:right-36">
+            <Link
+                href="/sky-replays"
+                className={`${BROWSE_BUTTON} min-h-9 border-white/20 bg-black/70 text-sm backdrop-blur-sm hover:border-cyan-200/60`}
+            >
+                Sky replays
+            </Link>
             <button
                 ref={toggle}
                 type="button"
