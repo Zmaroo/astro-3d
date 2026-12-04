@@ -8,11 +8,12 @@ import { appendAsteroids, asteroidAsset, selectedAsteroidNames, type NatalSmallB
 import { chartFromPositions, getZodiacSign, type ChartResult } from "@/lib/astrology";
 import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation } from "@/lib/interpretation";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
     isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
-    type EclipticFrame, type HistoricalDeltaTModel, type HistoricalTime, type HouseSystem, type LunarNodeModel, type NatalApiError,
+    type EclipticFrame, type HistoricalDeltaTModel, type HistoricalScale, type HistoricalTime, type HouseSystem, type LunarNodeModel, type NatalApiError,
     type NatalChartResponse, type ZodiacMode,
 } from "@/lib/natalChart";
+import ChartTimingComparison from "./ChartTimingComparison";
 
 type ChartTimeInput = { instant: string; timeZone: string } | {
     historical: HistoricalTime;
@@ -55,6 +56,33 @@ function editChartLink(values: Record<string, string | null>, asteroids: readonl
     return query ? `/chart?${query}` : "/chart";
 }
 
+function chartResultLink(input: NatalChartInput, epoch = input.epoch, houseSystem = input.houseSystem) {
+    const params = new URLSearchParams({
+        lat: String(input.latitude), lon: String(input.longitude), house: houseSystem, zodiac: input.zodiac,
+    });
+    if ("historical" in epoch) {
+        params.set("historical", epoch.historical.dateTime);
+        params.set("calendar", epoch.historical.calendar);
+        params.set("scale", epoch.historical.scale);
+        if (epoch.deltaTModel !== "de441-adjusted") params.set("deltaT", epoch.deltaTModel);
+    } else {
+        params.set("instant", epoch.instant);
+        params.set("tz", epoch.timeZone);
+    }
+    if (input.lunarNodes) params.set("nodes", input.lunarNodes);
+    if (input.eclipticFrame !== "standard") params.set("frame", input.eclipticFrame);
+    return `/chart/result?${appendAsteroids(params, input.asteroids)}`;
+}
+
+function timeScaleLabel(scale: HistoricalScale) {
+    return HISTORICAL_TIME_SCALES.find(({ id }) => id === scale)?.label;
+}
+
+function deltaTModelLabel(model: NatalChartResponse["deltaTModel"]) {
+    if (model === "default") return "Engine default";
+    return HISTORICAL_DELTA_T_MODELS.find(({ id }) => id === model)?.label;
+}
+
 function localDateTime(instant: string, timeZone: string) {
     const parts = new Intl.DateTimeFormat("en-US", {
         timeZone,
@@ -83,7 +111,7 @@ function formatBirthTime(instant: string, timeZone: string) {
     }).format(new Date(instant));
 }
 
-function formatHistoricalBirthTime({ dateTime, calendar, scale }: HistoricalTime) {
+function formatHistoricalBirthTime({ dateTime, calendar }: HistoricalTime) {
     const [date, time] = dateTime.split("T");
     const year = Number(date.slice(0, -6));
     const monthIndex = Number(date.slice(-5, -3)) - 1;
@@ -92,7 +120,7 @@ function formatHistoricalBirthTime({ dateTime, calendar, scale }: HistoricalTime
         .format(Date.UTC(2000, monthIndex));
     const eraYear = year <= 0 ? `${1 - year} BCE` : `${year} CE`;
     const calendarLabel = calendar === "gregorian" ? "proleptic Gregorian" : "Julian";
-    return `${month} ${day}, ${eraYear} at ${time} (${calendarLabel}, ${scale.toUpperCase()})`;
+    return `${month} ${day}, ${eraYear} at ${time} (${calendarLabel})`;
 }
 
 function coordinate(value: string | null, limit: number) {
@@ -124,6 +152,87 @@ function ChartError({ message, editHref, alternatives = [] }: {
             </div>
         </div>
     );
+}
+
+function TimingDetails({ input, response, chart }: { input: NatalChartInput; response: NatalChartResponse; chart: ChartResult }) {
+    const convention = response.historical
+        ? timeScaleLabel(response.historical.scale)
+        : response.timePolicy === "civil-time-as-ut1"
+            ? "Civil time treated as approximate UT1"
+            : "Coordinated Universal Time (UTC) converted to terrestrial time (TT)";
+    const timingSensitivity = response.historical ? response.timingSensitivity : undefined;
+    const alternatives = timingSensitivity?.alternatives ?? [];
+    const epoch = input.epoch;
+    const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === input.houseSystem)?.label;
+
+    return (
+        <section aria-labelledby="chart-timing-heading" className="mb-8 rounded-2xl border border-white/10 bg-neutral-900/50 p-6">
+            <h2 id="chart-timing-heading" className="mb-3 text-xs font-bold uppercase tracking-widest text-neutral-400">Timing details</h2>
+            <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                    <dt className="text-neutral-400">Applied time convention</dt>
+                    <dd>{convention}</dd>
+                </div>
+                <div>
+                    <dt className="text-neutral-400">Applied ΔT model</dt>
+                    <dd>{deltaTModelLabel(response.deltaTModel)} · ΔT {response.deltaTSeconds.toFixed(3)} s</dd>
+                </div>
+            </dl>
+            {timingSensitivity && alternatives.length === 0 && (
+                <p className="mt-3 text-sm text-neutral-400">The available ΔT models agree at this date.</p>
+            )}
+            {"historical" in epoch && alternatives.length > 0 && (
+                <div className="mt-5 space-y-4">
+                    <div>
+                        <h3 className="font-semibold text-neutral-200">Compare timing assumptions</h3>
+                        <p className="mt-1 text-sm text-neutral-400">
+                            These alternatives show how timing assumptions affect the chart. A change is marked when the Ascendant moves at least 1° or crosses a sign boundary, or a point changes house.
+                        </p>
+                    </div>
+                    {alternatives.map((alternative) => {
+                        const key = `${alternative.scale}-${alternative.deltaTModel}`;
+                        const label = `${timeScaleLabel(alternative.scale)} · ${deltaTModelLabel(alternative.deltaTModel)}`;
+                        const alternativeEpoch = {
+                            historical: { ...epoch.historical, scale: alternative.scale },
+                            deltaTModel: alternative.deltaTModel,
+                        };
+                        if (alternative.status === "unavailable") {
+                            return (
+                                <div key={key} className="space-y-2 border-t border-white/10 pt-4">
+                                    <h4 className="font-semibold text-neutral-100">{label}</h4>
+                                    <p className="text-sm text-neutral-400">
+                                        {alternative.code === "house_unavailable" ? `${houseLabel} houses are unavailable for this timing.` : alternative.message}
+                                    </p>
+                                    {alternative.code === "house_unavailable" && (
+                                        <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                            {availableHouseAlternatives(input.houseSystem).map(({ id, label: houseLabel }) => (
+                                                <Link key={id} href={chartResultLink(input, alternativeEpoch, id)} className="text-sm font-semibold text-purple-300 hover:text-purple-200">
+                                                    Use {houseLabel} with this timing
+                                                </Link>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        }
+                        return (
+                            <ChartTimingComparison key={key} current={chart} alternative={{
+                                label,
+                                href: chartResultLink(input, alternativeEpoch),
+                                deltaTSeconds: alternative.deltaTSeconds,
+                                ut1OffsetSeconds: alternative.ut1OffsetSeconds,
+                                chart: chartFromPositions(alternative.longitudes, alternative.houseCusps, alternative, alternative.lunarNodes, alternative.asteroids),
+                            }} />
+                        );
+                    })}
+                </div>
+            )}
+        </section>
+    );
+}
+
+function availableHouseAlternatives(houseSystem: HouseSystem) {
+    return HOUSE_SYSTEMS.filter(({ id }) => id !== houseSystem && (id === "porphyry" || id === "whole-sign"));
 }
 
 function ChartResultContent() {
@@ -242,7 +351,7 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                 if (
                     !result.ok || data.zodiac !== zodiac || data.eclipticFrame !== eclipticFrame || data.lunarNodes?.model !== lunarNodes
                     || ("historical" in epoch
-                        ? !data.historical || data.deltaTModel !== epoch.deltaTModel
+                        ? data.historical?.scale !== epoch.historical.scale || data.deltaTModel !== epoch.deltaTModel
                         : !data.instant)
                 ) {
                     throw new Error("Unexpected natal chart response");
@@ -290,16 +399,10 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
             ...editTime, ...place, house: houseSystem, zodiac, nodes: lunarNodes ?? null,
             frame: eclipticFrame === "standard" ? null : eclipticFrame,
         }, asteroids);
-        const options = new URLSearchParams({ ...replayTime, ...place, zodiac });
-        if (lunarNodes) options.set("nodes", lunarNodes);
-        if (eclipticFrame !== "standard") options.set("frame", eclipticFrame);
         const alternatives = load.error.code === "house_unavailable"
-            ? HOUSE_SYSTEMS.filter(({ id }) => id !== houseSystem && (id === "porphyry" || id === "whole-sign"))
-                .map(({ id, label }) => {
-                    const alternative = new URLSearchParams(options);
-                    alternative.set("house", id);
-                    return { label: `Use ${label}`, href: `/chart/result?${appendAsteroids(alternative, asteroids)}` };
-                })
+            ? availableHouseAlternatives(houseSystem).map(({ id, label }) => ({
+                label: `Use ${label}`, href: chartResultLink(input, epoch, id),
+            }))
             : [];
         return <ChartError message={load.error.message} editHref={editHref} alternatives={alternatives} />;
     }
@@ -314,7 +417,6 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
     const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === response.houseSystem)?.label;
     const zodiacLabel = ZODIAC_MODES.find(({ id }) => id === response.zodiac)?.label;
     const frameLabel = ECLIPTIC_FRAMES.find(({ id }) => id === response.eclipticFrame)?.label;
-    const deltaTLabel = HISTORICAL_DELTA_T_MODELS.find(({ id }) => id === response.deltaTModel)?.label;
     const nodePlacements = chart.lunarNodes;
     const asteroidPlacements = chart.asteroids ?? [];
     const unavailableAsteroids = asteroids.filter((name) => !response.asteroids?.[name]);
@@ -338,16 +440,13 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                         <p className="text-sm text-neutral-400 mt-1">{zodiacLabel} zodiac</p>
                         {response.kernel && (response.historical || response.kernel.name === "DE441") && (
                             <p className="text-xs text-neutral-400 mt-1">
-                                {response.kernel.name} · ΔT {response.deltaTSeconds.toFixed(3)} s · {deltaTLabel}
+                                {response.kernel.name}{response.historical && ` · ${frameLabel} ecliptic frame`}
                             </p>
                         )}
-                        {response.historical && (
+                        {response.historical && (response.historical.scale === "ut1" || response.historical.scale === "tt") && (
                             <p className="text-xs text-neutral-400 mt-1">
-                                {frameLabel} ecliptic frame · JD {response.historical.julianDate} + {response.historical.fraction} {response.historical.scale.toUpperCase()}
+                                JD {response.historical.julianDate} + {response.historical.fraction} {response.historical.scale.toUpperCase()}
                             </p>
-                        )}
-                        {response.timePolicy === "civil-time-as-ut1" && (
-                            <p className="text-xs text-neutral-400 mt-1">Historical civil time is treated as approximate UT1.</p>
                         )}
                     </div>
                     <div className="text-right">
@@ -367,6 +466,8 @@ function NatalChart({ input, historicalEditHref }: { input: NatalChartInput; his
                         )}
                     </div>
                 </header>
+
+                <TimingDetails input={input} response={response} chart={chart} />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
 

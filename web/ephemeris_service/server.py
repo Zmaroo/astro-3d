@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import chart_ephemeris
 from chart_ephemeris import (
+    ChartResult,
     Ephemeris,
     KernelCoverageError,
     KochUnavailable,
@@ -37,7 +38,7 @@ from skyfield.constants import DAY_S
 from skyfield.errors import EphemerisRangeError
 from skyfield.framelib import ecliptic_frame
 from skyfield.functions import mxv
-from skyfield.timelib import julian_day
+from skyfield.timelib import Time, julian_day
 
 if TYPE_CHECKING:
     from chart_ephemeris import EclipticFrame
@@ -48,6 +49,8 @@ DE440_HANDOFF_TT = julian_day(1550, 1, 1) - 0.5
 DE441_PROFILE = "de441-historical"
 DE441_EXTENDED_PROFILE = "de441-2000-bce"
 HISTORICAL_DELTA_T_MODEL: DeltaTModel = "de441-adjusted"
+HISTORICAL_SCALES = ("tt", "ut1", "local-mean", "local-apparent")
+LOCAL_SOLAR_SCALES = ("local-mean", "local-apparent")
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
     "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
@@ -96,10 +99,13 @@ class RequestError(Exception):
         self.body = {"code": code, "message": message, **details}
 
 
+HistoricalScale = Literal["tt", "ut1", "local-mean", "local-apparent"]
+
+
 class HistoricalEpoch(TypedDict):
     dateTime: str
     calendar: Literal["gregorian", "julian"]
-    scale: JulianDateScale
+    scale: HistoricalScale
     julianDate: int
     fraction: float
 
@@ -252,9 +258,10 @@ def _historical_epoch(value: object) -> HistoricalEpoch:
         raise _invalid(
             "invalid_historical_time", "Enter a date and time such as 1500-06-15T12:00."
         )
-    if calendar not in ("gregorian", "julian") or scale not in ("tt", "ut1"):
+    if calendar not in ("gregorian", "julian") or scale not in HISTORICAL_SCALES:
         raise _invalid(
-            "invalid_historical_time", "Choose Gregorian or Julian and a TT or UT1 clock."
+            "invalid_historical_time",
+            "Choose Gregorian or Julian and TT, UT1, local mean, or local apparent solar time.",
         )
     year, month, day, hour, minute = map(int, match.groups()[:5])
     second = int(match[6] or "0")
@@ -282,10 +289,164 @@ def _historical_epoch(value: object) -> HistoricalEpoch:
     return HistoricalEpoch(
         dateTime=date_time,
         calendar=calendar,
-        scale=scale,
+        scale=cast(HistoricalScale, scale),
         julianDate=whole,
         fraction=fraction,
     )
+
+
+def _uses_historical_kernel(epoch: Time) -> bool:
+    # Compare TT in two parts to preserve the exact handoff.
+    return (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0
+
+
+def _engine_at_epoch(
+    engine: Ephemeris, historical_engine: Ephemeris | None, epoch: Time
+) -> Ephemeris:
+    if not _uses_historical_kernel(epoch):
+        return engine
+    if historical_engine is None:
+        raise _invalid(
+            "historical_kernel_unavailable",
+            "This chart requires the historical JPL DE441 kernel.",
+        )
+    return historical_engine
+
+
+def _date_out_of_range(exc: RuntimeError, engine: Ephemeris) -> RequestError:
+    if not isinstance(exc, KernelCoverageError) and not isinstance(
+        exc.__cause__, EphemerisRangeError
+    ):
+        raise exc
+    kernel_name = "DE441" if engine.kernel_profile is not None else "DE440"
+    return _invalid(
+        "date_out_of_range",
+        f"This birth date is outside the supported JPL {kernel_name} ephemeris range.",
+    )
+
+
+def _equation_of_time_days(
+    epoch: Time, engine: Ephemeris, delta_t_model: DeltaTModel
+) -> float:
+    """Apparent solar time minus mean solar time, using the geocentric Sun."""
+    try:
+        chart = engine.calculate_julian_date(
+            float(epoch.whole),
+            0.0,
+            0.0,
+            scale="tt",
+            fraction=float(epoch.tt_fraction),
+            delta_t_model=delta_t_model,
+            house_system="equal",
+            include_positions=True,
+            asteroid_names=(),
+        )
+    except RuntimeError as exc:
+        raise _date_out_of_range(exc, engine) from exc
+    sun_ra = chart.planet_positions["Sun"].right_ascension_degrees
+    apparent_hour_angle = float(epoch.gast) * 15 - sun_ra
+    mean_hour_angle = (float(epoch.whole) % 1 + float(epoch.ut1_fraction)) * 360
+    return ((apparent_hour_angle - mean_hour_angle + 180) % 360 - 180) / 360
+
+
+def _solar_sample(
+    epoch: Time,
+    engine: Ephemeris,
+    historical_engine: Ephemeris | None,
+    delta_t_model: DeltaTModel,
+) -> tuple[Time, Ephemeris]:
+    # A trial mean time can fall outside coverage before its apparent-time
+    # correction. Sample inside the nearest lower bound only for the solver.
+    # Routing and chart coverage still use the converged, unclamped epoch.
+    if historical_engine is None and _uses_historical_kernel(epoch):
+        start = DE440_HANDOFF_TT
+        solar_engine = engine
+    else:
+        solar_engine = _engine_at_epoch(engine, historical_engine, epoch)
+        profile = solar_engine.kernel_profile
+        if profile is None:
+            return epoch, solar_engine
+        start = profile.supported_coverage_jd_tdb[0]
+        if float(epoch.tdb_fraction) >= start - float(epoch.whole):
+            return epoch, solar_engine
+    inside = time_from_julian_date(
+        start, 60 / DAY_S, scale="tt", delta_t_model=delta_t_model
+    )
+    return inside, solar_engine
+
+
+def _historical_chart_time(
+    historical: HistoricalEpoch,
+    convention: HistoricalScale,
+    delta_t_model: DeltaTModel,
+    longitude: float,
+    engine: Ephemeris,
+    historical_engine: Ephemeris | None,
+) -> tuple[Time, JulianDateScale]:
+    jd, fraction = historical["julianDate"], historical["fraction"]
+    if convention in ("tt", "ut1"):
+        scale = cast(JulianDateScale, convention)
+        return time_from_julian_date(
+            jd, fraction, scale=scale, delta_t_model=delta_t_model
+        ), scale
+
+    # An easterly local clock is ahead of Greenwich. Keep the offset
+    # in the fractional part so crossing midnight preserves precision.
+    mean_fraction = fraction - longitude / 360
+    fraction = mean_fraction
+    for _ in range(8):
+        epoch = time_from_julian_date(
+            jd, fraction, scale="ut1", delta_t_model=delta_t_model
+        )
+        if convention == "local-mean":
+            return epoch, "ut1"
+        sample, solar_engine = _solar_sample(
+            epoch, engine, historical_engine, delta_t_model
+        )
+        updated = mean_fraction - _equation_of_time_days(
+            sample, solar_engine, delta_t_model
+        )
+        if abs(updated - fraction) * DAY_S <= 1e-6:
+            return epoch, "ut1"
+        fraction = updated
+    raise _invalid(
+        "invalid_historical_time",
+        "The local apparent solar time could not be resolved.",
+    )
+
+
+def _chart_snapshot(
+    chart: ChartResult,
+    lunar_nodes: Literal["mean", "true"] | None,
+    requested_asteroids: tuple[str, ...],
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "longitudes": chart.planet_longitudes,
+        "houseCusps": chart.house_cusps,
+        "ascendant": chart.ascendant,
+        "midheaven": chart.midheaven,
+    }
+    if lunar_nodes is not None:
+        pair = chart.lunar_node_longitudes[lunar_nodes]
+        result["lunarNodes"] = {
+            "model": lunar_nodes,
+            "north": pair["north"],
+            "south": pair["south"],
+        }
+    if requested_asteroids:
+        result["asteroids"] = {
+            name: {
+                "longitude": longitude,
+                "speed": chart.asteroid_longitude_speeds[name],
+            }
+            for name, longitude in chart.asteroid_longitudes.items()
+        }
+        result["unavailableAsteroids"] = [
+            name
+            for name in requested_asteroids
+            if name not in chart.asteroid_longitudes
+        ]
+    return result
 
 
 def calculate_chart(
@@ -296,10 +457,12 @@ def calculate_chart(
     delta_t_model: DeltaTModel = HISTORICAL_DELTA_T_MODEL
     scale: JulianDateScale
     birth: dict[str, object]
+    historical: HistoricalEpoch | None = None
     if "historical" in payload:
         if "instant" in payload:
             raise _invalid(
-                "invalid_historical_time", "Choose either a historical date or a resolved birth time."
+                "invalid_historical_time",
+                "Choose either a historical date or a resolved birth time.",
             )
         historical = _historical_epoch(payload["historical"])
         raw_model = payload.get("deltaTModel", HISTORICAL_DELTA_T_MODEL)
@@ -309,9 +472,7 @@ def calculate_chart(
                 "Choose the DE441-adjusted or ancient compatibility ΔT model.",
             )
         delta_t_model = cast(DeltaTModel, raw_model)
-        jd, fraction = historical["julianDate"], historical["fraction"]
-        scale = historical["scale"]
-        time_policy = f"historical-{scale}"
+        time_policy = f"historical-{historical['scale']}"
         birth = {"historical": historical}
     else:
         if "deltaTModel" in payload:
@@ -334,8 +495,6 @@ def calculate_chart(
             fraction = 0.5 + (instant - midnight).total_seconds() / DAY_S
             scale = "ut1"
             time_policy = "civil-time-as-ut1"
-    epoch = time_from_julian_date(jd, fraction, scale=scale, delta_t_model=delta_t_model)
-
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
     raw_system = payload.get("houseSystem")
@@ -359,78 +518,77 @@ def calculate_chart(
         raise _invalid("invalid_lunar_nodes", "Choose mean or true lunar nodes.")
     lunar_nodes = cast(Literal["mean", "true"] | None, raw_nodes)
     requested_asteroids = _requested_asteroids(payload)
-    # Route and calculate with the same clock. Compare TT in two parts to
-    # preserve the handoff instant for both TT and UT1 inputs.
-    if (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0:
-        if historical_engine is None:
-            raise _invalid(
-                "historical_kernel_unavailable",
-                "This chart requires the historical JPL DE441 kernel.",
-            )
-        engine = historical_engine
-
-    kernel_profile = engine.kernel_profile
+    if historical is None:
+        epoch = time_from_julian_date(
+            jd, fraction, scale=scale, delta_t_model=delta_t_model
+        )
+    else:
+        epoch, scale = _historical_chart_time(
+            historical,
+            historical["scale"],
+            delta_t_model,
+            longitude,
+            engine,
+            historical_engine,
+        )
+    selected_engine = _engine_at_epoch(engine, historical_engine, epoch)
+    kernel_profile = selected_engine.kernel_profile
     kernel_name = "DE441" if kernel_profile is not None else "DE440"
-    kernel = {"name": kernel_name, "sha256": engine.kernel_sha256}
+    kernel = {"name": kernel_name, "sha256": selected_engine.kernel_sha256}
     if kernel_profile is not None:
         kernel["profile"] = kernel_profile.name
 
-    configured_asteroids = engine.asteroid_kernel_paths
-    asteroid_names = tuple(
-        name for name in requested_asteroids if name in configured_asteroids
-    )
-    options = {
-        "house_system": house_system,
-        "zodiac": zodiac,
-        "ayanamsa": ayanamsa,
-        "lunar_nodes": lunar_nodes,
-        "asteroid_names": asteroid_names,
-        "include_speeds": bool(asteroid_names),
-        "skip_unavailable_asteroids": True,
-    }
-
-    try:
-        chart = engine.calculate_julian_date(
-            jd,
-            latitude,
-            longitude,
-            scale=scale,
-            fraction=fraction,
-            delta_t_model=delta_t_model,
-            ecliptic_frame=ecliptic_frame,
-            **options,
+    def chart_at(
+        active_engine: Ephemeris,
+        time: Time,
+        fixed_scale: JulianDateScale,
+        model: DeltaTModel,
+    ) -> ChartResult:
+        configured_asteroids = active_engine.asteroid_kernel_paths
+        asteroid_names = tuple(
+            name for name in requested_asteroids if name in configured_asteroids
         )
-    except (
-        KochUnavailable,
-        PlacidusUnavailable,
-        QuadrantHousesUnavailable,
-        ValueError,
-    ) as exc:
-        # The input, options, and calendar fields were validated above.
-        # Remaining value errors here can occur where house geometry is singular.
-        raise _invalid(
-            "house_unavailable",
-            "The selected house system is unavailable for this birth time and location. Choose another house system.",
-        ) from exc
-    except RuntimeError as exc:
-        if not isinstance(exc, KernelCoverageError) and not isinstance(
-            exc.__cause__, EphemerisRangeError
-        ):
-            raise
-        raise _invalid(
-            "date_out_of_range",
-            f"This birth date is outside the supported JPL {kernel_name} ephemeris range.",
-        ) from exc
+        try:
+            return active_engine.calculate_julian_date(
+                float(time.whole),
+                latitude,
+                longitude,
+                scale=fixed_scale,
+                fraction=float(
+                    time.tt_fraction if fixed_scale == "tt" else time.ut1_fraction
+                ),
+                delta_t_model=model,
+                ecliptic_frame=ecliptic_frame,
+                house_system=house_system,
+                zodiac=zodiac,
+                ayanamsa=ayanamsa,
+                lunar_nodes=lunar_nodes,
+                asteroid_names=asteroid_names,
+                include_speeds=bool(asteroid_names),
+                skip_unavailable_asteroids=True,
+            )
+        except (
+            KochUnavailable,
+            PlacidusUnavailable,
+            QuadrantHousesUnavailable,
+            ValueError,
+        ) as exc:
+            # Validated input can still reach singular house geometry.
+            raise _invalid(
+                "house_unavailable",
+                "The selected house system is unavailable for this birth time and location. Choose another house system.",
+            ) from exc
+        except RuntimeError as exc:
+            raise _date_out_of_range(exc, active_engine) from exc
+
+    chart = chart_at(selected_engine, epoch, scale, delta_t_model)
 
     result: dict[str, object] = {
         **birth,
         "houseSystem": house_system,
         "zodiac": zodiac_mode,
         "eclipticFrame": chart.ecliptic_frame,
-        "longitudes": chart.planet_longitudes,
-        "houseCusps": chart.house_cusps,
-        "ascendant": chart.ascendant,
-        "midheaven": chart.midheaven,
+        **_chart_snapshot(chart, lunar_nodes, requested_asteroids),
         "moonFraction": chart.moon_fraction,
         "engineVersion": chart_ephemeris.__version__,
         "kernel": kernel,
@@ -438,24 +596,74 @@ def calculate_chart(
         "deltaTSeconds": chart.delta_t_seconds,
         "timePolicy": time_policy,
     }
-    if lunar_nodes is not None:
-        pair = chart.lunar_node_longitudes[lunar_nodes]
-        result["lunarNodes"] = {
-            "model": lunar_nodes,
-            "north": pair["north"],
-            "south": pair["south"],
-        }
-    if requested_asteroids:
-        result["asteroids"] = {
-            name: {
-                "longitude": longitude,
-                "speed": chart.asteroid_longitude_speeds[name],
+    if historical is not None:
+
+        def alternative(
+            convention: HistoricalScale, model: DeltaTModel
+        ) -> dict[str, object] | None:
+            scenario = {"scale": convention, "deltaTModel": model}
+            try:
+                candidate, fixed = _historical_chart_time(
+                    historical, convention, model, longitude, engine, historical_engine
+                )
+                whole_offset = float(candidate.whole - epoch.whole)
+                ut1_offset = (
+                    whole_offset + float(candidate.ut1_fraction - epoch.ut1_fraction)
+                ) * DAY_S
+                tt_offset = (
+                    whole_offset + float(candidate.tt_fraction - epoch.tt_fraction)
+                ) * DAY_S
+                if max(abs(ut1_offset), abs(tt_offset)) <= 1e-6:
+                    return None
+                selected = _engine_at_epoch(engine, historical_engine, candidate)
+                comparison = chart_at(selected, candidate, fixed, model)
+            except RequestError as error:
+                return {**scenario, "status": "unavailable", **error.body}
+            return {
+                **scenario,
+                "status": "calculated",
+                "deltaTSeconds": comparison.delta_t_seconds,
+                "ut1OffsetSeconds": ut1_offset,
+                **_chart_snapshot(comparison, lunar_nodes, requested_asteroids),
             }
-            for name, longitude in chart.asteroid_longitudes.items()
+
+        convention = historical["scale"]
+        other_model: DeltaTModel = (
+            "ancient-compatibility"
+            if delta_t_model == HISTORICAL_DELTA_T_MODEL
+            else HISTORICAL_DELTA_T_MODEL
+        )
+        other_clock = time_from_julian_date(
+            float(epoch.whole),
+            float(epoch.tt_fraction),
+            scale="tt",
+            delta_t_model=other_model,
+        )
+        model_variant = (
+            alternative(convention, other_model)
+            if abs(float(other_clock.delta_t) - chart.delta_t_seconds) > 1e-6
+            else None
+        )
+        other_convention: HistoricalScale = (
+            "local-apparent" if convention == "local-mean" else "local-mean"
+        )
+        convention_variant = (
+            alternative(other_convention, delta_t_model)
+            if convention in LOCAL_SOLAR_SCALES
+            else None
+        )
+        combined_variant = (
+            alternative(other_convention, other_model)
+            if model_variant and convention_variant
+            else None
+        )
+        result["timingSensitivity"] = {
+            "alternatives": [
+                scenario
+                for scenario in (convention_variant, model_variant, combined_variant)
+                if scenario is not None
+            ]
         }
-        result["unavailableAsteroids"] = [
-            name for name in requested_asteroids if name not in chart.asteroid_longitudes
-        ]
     return result
 
 

@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { NATAL_SMALL_BODY_NAMES, appendAsteroids, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES, isEclipticFrame, isHistoricalCalendar,
     isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel, isZodiacMode,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
@@ -206,19 +206,23 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                 </select>
                             </div>
                             <div>
-                                <label htmlFor="historical-scale" className={labelClass}>Recorded time scale</label>
+                                <label htmlFor="historical-scale" className={labelClass}>Recorded time convention</label>
                                 <select
                                     id="historical-scale"
                                     name="scale"
                                     value={scale}
+                                    aria-describedby="historical-scale-help"
                                     onChange={(event) => {
                                         if (isHistoricalScale(event.target.value)) setScale(event.target.value);
                                     }}
                                     className={inputClass}
                                 >
-                                    <option value="ut1">UT1 (Earth rotation)</option>
-                                    <option value="tt">TT (Terrestrial Time)</option>
+                                    {HISTORICAL_TIME_SCALES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                                 </select>
+                                <p id="historical-scale-help" className="mt-2 text-sm text-neutral-400">
+                                    Mean solar time follows an average Sun. Apparent solar time is what a sundial reads.
+                                    The chart uses the entered longitude to compare both local conventions.
+                                </p>
                             </div>
                             <div>
                                 <label htmlFor="historical-delta-t" className={labelClass}>Earth rotation (ΔT)</label>

@@ -20,6 +20,17 @@ async function natalRequest(action, input) {
     return { status: response.status, response: await response.json() };
 }
 
+function assertTimingChart(alternative, chart, scale) {
+    assert.equal(alternative.status, "calculated");
+    assert.equal(alternative.scale, scale);
+    for (const field of [
+        "deltaTModel", "deltaTSeconds", "ascendant", "midheaven", "longitudes", "houseCusps",
+        "lunarNodes", "asteroids", "unavailableAsteroids",
+    ]) {
+        assert.deepEqual(alternative[field], chart[field], field);
+    }
+}
+
 test("Birthplace time resolves to an explicit UTC instant", async () => {
     const input = { localTime: "2000-01-15T12:00", timeZone: "America/Denver" };
     assert.deepEqual(await natalRequest("resolve-time", input), {
@@ -62,6 +73,7 @@ test("Natal charts return engine axes and the requested house system", async () 
     assert.equal(wholeSign.response.deltaTModel, "default");
     assert.equal(Object.hasOwn(wholeSign.response, "lunarNodes"), false);
     assert.equal(Object.hasOwn(wholeSign.response, "asteroids"), false);
+    assert.equal(Object.hasOwn(wholeSign.response, "timingSensitivity"), false);
     assert.equal(wholeSign.response.timePolicy, "utc-to-tt");
     assert.equal(wholeSign.response.houseSystem, "whole-sign");
     assert.equal(wholeSign.response.houseCusps[0] % 30, 0);
@@ -333,9 +345,57 @@ test("Historical charts opt into the Vondrák frame and preserve the recorded in
     assert.notDeepEqual(vondrak.response.houseCusps, standard.response.houseCusps);
 });
 
+test("Historical local mean solar time applies signed longitude across the calendar boundary", async () => {
+    const historical = { dateTime: "1600-02-29T00:15:00.123456", calendar: "julian", scale: "local-mean" };
+    for (const [longitude, greenwichTime] of [
+        [30.125, "1600-02-28T22:14:30.123456"],
+        [-30.125, "1600-02-29T02:15:30.123456"],
+    ]) {
+        const input = { latitude: 39, longitude, houseSystem: "placidus", historical };
+        const [local, reference] = await Promise.all([
+            natalRequest("chart", input),
+            natalRequest("chart", { ...input, historical: { ...historical, dateTime: greenwichTime, scale: "ut1" } }),
+        ]);
+        assert.equal(local.status, 200);
+        assert.equal(reference.status, 200);
+        assert.equal(local.response.timePolicy, "historical-local-mean");
+        assert.equal(local.response.historical.dateTime, historical.dateTime);
+        assert.equal(local.response.historical.calendar, historical.calendar);
+        assert.equal(local.response.historical.scale, historical.scale);
+        assert.equal(local.response.kernel.name, "DE440");
+        for (const field of ["ascendant", "midheaven"]) {
+            assert.ok(Math.abs(local.response[field] - reference.response[field]) < 1e-8, field);
+        }
+        assert.ok(Math.abs(local.response.longitudes.Moon - reference.response.longitudes.Moon) < 1e-8);
+    }
+});
+
+test("Historical solar-clock sensitivity replays the other interpretation at the same site", async () => {
+    const historical = { dateTime: "2000-02-11T12:00", calendar: "gregorian", scale: "local-mean" };
+    const input = { latitude: 39, longitude: 30, houseSystem: "placidus", lunarNodes: "true", asteroids: ["Ceres"], historical };
+    const [mean, apparent] = await Promise.all([
+        natalRequest("chart", input),
+        natalRequest("chart", { ...input, historical: { ...historical, scale: "local-apparent" } }),
+    ]);
+    assert.equal(mean.status, 200);
+    assert.equal(apparent.status, 200);
+    assert.equal(apparent.response.timePolicy, "historical-local-apparent");
+    assert.equal(apparent.response.historical.scale, "local-apparent");
+    assert.equal(apparent.response.historical.dateTime, historical.dateTime);
+    assert.equal(mean.response.timingSensitivity.alternatives.length, 1);
+    assert.equal(apparent.response.timingSensitivity.alternatives.length, 1);
+    const [apparentAlternative] = mean.response.timingSensitivity.alternatives;
+    const [meanAlternative] = apparent.response.timingSensitivity.alternatives;
+    assertTimingChart(apparentAlternative, apparent.response, "local-apparent");
+    assertTimingChart(meanAlternative, mean.response, "local-mean");
+    // In mid-February the apparent Sun runs about fourteen minutes behind the mean Sun.
+    assert.ok(apparentAlternative.ut1OffsetSeconds > 800 && apparentAlternative.ut1OffsetSeconds < 900);
+    assert.ok(Math.abs(apparentAlternative.ut1OffsetSeconds + meanAlternative.ut1OffsetSeconds) < 1e-6);
+});
+
 test("Charts at 2000 BCE preserve independent frame and Earth rotation choices", async () => {
     const historical = { dateTime: "-1999-01-01T12:00", calendar: "gregorian", scale: "tt" };
-    const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical };
+    const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical, lunarNodes: "true" };
     for (const payload of [
         { ...input, deltaTModel: "default" },
         { ...denver, instant, houseSystem: "placidus", deltaTModel: "ancient-compatibility" },
@@ -368,18 +428,77 @@ test("Charts at 2000 BCE preserve independent frame and Earth rotation choices",
         assert.deepEqual(adjusted.response.longitudes, compatible.response.longitudes);
         assert.ok(adjusted.response.deltaTSeconds - compatible.response.deltaTSeconds > 1290);
         assert.ok(compatible.response.ascendant - adjusted.response.ascendant > 6);
+        assert.equal(adjusted.response.timingSensitivity.alternatives.length, 1);
+        const [compatibleAlternative] = adjusted.response.timingSensitivity.alternatives;
+        assertTimingChart(compatibleAlternative, compatible.response, "tt");
+        const clockDifference = adjusted.response.deltaTSeconds - compatible.response.deltaTSeconds;
+        assert.ok(Math.abs(compatibleAlternative.ut1OffsetSeconds - clockDifference) < 1e-6);
         if (eclipticFrame === "standard") {
             assert.deepEqual(baseline, adjusted);
         } else {
             assert.notEqual(baseline.response.longitudes.Moon, adjusted.response.longitudes.Moon);
         }
     }
-    const ut1 = await natalRequest("chart", {
-        ...input, historical: { ...historical, scale: "ut1" }, deltaTModel: "ancient-compatibility",
-    });
+    const ut1Input = { ...input, historical: { ...historical, scale: "ut1" } };
+    const [ut1, ut1AlternativeChart] = await Promise.all([
+        natalRequest("chart", ut1Input),
+        natalRequest("chart", { ...ut1Input, deltaTModel: "ancient-compatibility" }),
+    ]);
     assert.equal(ut1.status, 200);
+    assert.equal(ut1AlternativeChart.status, 200);
     assert.equal(ut1.response.timePolicy, "historical-ut1");
-    assert.equal(ut1.response.deltaTModel, "ancient-compatibility");
+    assert.equal(ut1.response.timingSensitivity.alternatives.length, 1);
+    const [ut1Alternative] = ut1.response.timingSensitivity.alternatives;
+    assertTimingChart(ut1Alternative, ut1AlternativeChart.response, "ut1");
+    assert.ok(Math.abs(ut1Alternative.ut1OffsetSeconds) < 1e-6);
+    assert.ok(Math.abs(ut1.response.longitudes.Moon - ut1Alternative.longitudes.Moon) > 0.1);
+});
+
+test("A clock sensitivity alternative outside kernel coverage keeps the original historical chart", async () => {
+    const input = {
+        latitude: 19.826,
+        longitude: -155.47,
+        houseSystem: "placidus",
+        // With this UT1 input, the adjusted clock puts TT after the profile start,
+        // and the compatibility clock puts TT before it.
+        historical: { dateTime: "-2000-12-31T11:00", calendar: "gregorian", scale: "ut1" },
+    };
+    const primary = await natalRequest("chart", input);
+    if (!requireExtended && ["date_out_of_range", "historical_kernel_unavailable"].includes(primary.response.code)) {
+        assert.equal(primary.status, 422);
+        return;
+    }
+    assert.equal(primary.status, 200);
+    assert.equal(primary.response.kernel.profile, "de441-2000-bce");
+    assert.equal(primary.response.houseCusps.length, 12);
+    const [alternative] = primary.response.timingSensitivity.alternatives;
+    assert.equal(alternative.scale, "ut1");
+    assert.equal(alternative.deltaTModel, "ancient-compatibility");
+    assert.equal(alternative.status, "unavailable");
+    assert.equal(alternative.code, "date_out_of_range");
+    assert.ok(alternative.message.length > 0);
+});
+
+test("Local apparent solar time can resolve inside coverage when the local mean time falls outside", async () => {
+    const input = {
+        latitude: 39,
+        longitude: 0,
+        houseSystem: "placidus",
+        // The mean interpretation is outside DE441 by about 5½ minutes. The
+        // apparent Sun was about 13½ minutes behind mean solar time here.
+        historical: { dateTime: "-2000-12-31T10:45", calendar: "gregorian", scale: "local-apparent" },
+    };
+    const apparent = await natalRequest("chart", input);
+    if (!requireExtended && ["date_out_of_range", "historical_kernel_unavailable"].includes(apparent.response.code)) {
+        assert.equal(apparent.status, 422);
+        return;
+    }
+    assert.equal(apparent.status, 200, JSON.stringify(apparent.response));
+    assert.equal(apparent.response.kernel.profile, "de441-2000-bce");
+    const mean = apparent.response.timingSensitivity.alternatives.find(({ scale }) => scale === "local-mean");
+    assert.equal(mean.deltaTModel, "de441-adjusted");
+    assert.equal(mean.status, "unavailable");
+    assert.equal(mean.code, "date_out_of_range");
 });
 
 test("The DE441 to DE440 handoff uses one clock and preserves subsecond precision", async () => {

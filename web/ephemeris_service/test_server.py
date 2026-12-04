@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from contextlib import closing
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from itertools import product
@@ -16,10 +17,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chart_ephemeris import Ephemeris
-from chart_ephemeris.timescale import time_from_ut1
-from skyfield.api import load_file
-from skyfield.framelib import ecliptic_frame
-
+from chart_ephemeris.timescale import time_from_julian_date, time_from_ut1
 from ephemeris_service.server import (
     ASTEROID_KERNEL_SHA256,
     DE440_SHA256,
@@ -32,6 +30,9 @@ from ephemeris_service.server import (
     _historical_kernel_configuration,
     resolve_time,
 )
+from skyfield.api import load_file
+from skyfield.constants import DAY_S
+from skyfield.framelib import ecliptic_frame
 
 
 class ResolveTimeTest(TestCase):
@@ -382,6 +383,25 @@ class ChartServiceTest(RunningChartServiceTest):
         self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertEqual(error["code"], "historical_kernel_unavailable")
 
+    def test_local_apparent_can_start_before_the_available_de440_handoff(self):
+        options = {"latitude": 40, "longitude": 5, "houseSystem": "equal"}
+        birth = {
+            "dateTime": "1550-01-01T00:15",
+            "calendar": "gregorian",
+            "scale": "local-apparent",
+        }
+        status, chart = self._post("chart", {**options, "historical": birth})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["kernel"]["name"], "DE440")
+        [alternative] = chart["timingSensitivity"]["alternatives"]
+        self.assertEqual(alternative["scale"], "local-mean")
+        self.assertEqual(alternative["status"], "unavailable")
+        self.assertEqual(alternative["code"], "historical_kernel_unavailable")
+        earlier = {**birth, "dateTime": "1550-01-01T00:10"}
+        status, error = self._post("chart", {**options, "historical": earlier})
+        self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY, error)
+        self.assertEqual(error["code"], "historical_kernel_unavailable")
+
     def test_lacking_asteroid_kernels_does_not_remove_the_natal_chart(self):
         payload = {
             "instant": "2000-01-01T00:00:00Z",
@@ -672,6 +692,182 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         self.assertEqual(chart["kernel"]["name"], "DE441")
         self.assertEqual(chart["timePolicy"], "civil-time-as-ut1")
         self.assertEqual(chart["deltaTModel"], "de441-adjusted")
+        self.assertNotIn("timingSensitivity", chart)
+
+    def test_historical_local_mean_handles_east_west_and_julian_midnight(self):
+        for longitude, local_reading, greenwich_reading in (
+            (30, "1500-02-29T00:15", "1500-02-28T22:15"),
+            (-30, "1500-02-29T23:30", "1500-03-01T01:30"),
+        ):
+            with self.subTest(longitude=longitude):
+                options = {
+                    "latitude": 40,
+                    "longitude": longitude,
+                    "houseSystem": "whole-sign",
+                }
+                birth = {
+                    "dateTime": local_reading,
+                    "calendar": "julian",
+                    "scale": "local-mean",
+                }
+                status, local = self._post("chart", {**options, "historical": birth})
+                self.assertEqual(status, HTTPStatus.OK, local)
+                self.assertEqual(local["timePolicy"], "historical-local-mean")
+                self.assertEqual(
+                    {key: local["historical"][key] for key in birth}, birth
+                )
+                ut1 = {**birth, "dateTime": greenwich_reading, "scale": "ut1"}
+                status, reference = self._post("chart", {**options, "historical": ut1})
+                self.assertEqual(status, HTTPStatus.OK, reference)
+                self.assertEqual(reference["timingSensitivity"]["alternatives"], [])
+                self.assertAlmostEqual(
+                    local["ascendant"], reference["ascendant"], places=9
+                )
+                self.assertAlmostEqual(
+                    local["longitudes"]["Moon"],
+                    reference["longitudes"]["Moon"],
+                    places=9,
+                )
+
+    def test_historical_local_apparent_matches_the_kernel_solar_hour_angle(self):
+        longitude = 11 + 5 / 60
+        options = {
+            "latitude": 49 + 27 / 60,
+            "longitude": longitude,
+            "houseSystem": "whole-sign",
+            "lunarNodes": "true",
+            "asteroids": ["Chiron"],
+        }
+        birth = {
+            "dateTime": "1491-05-08T12:00",
+            "calendar": "julian",
+            "scale": "local-mean",
+        }
+        status, chart = self._post("chart", {**options, "historical": birth})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        [alternative] = chart["timingSensitivity"]["alternatives"]
+        self.assertEqual(alternative["scale"], "local-apparent")
+        self.assertEqual(alternative["deltaTModel"], "de441-adjusted")
+        self.assertEqual(alternative["status"], "calculated")
+        offset = alternative["ut1OffsetSeconds"]
+        self.assertAlmostEqual(offset, -269.987, places=2)
+
+        recorded = chart["historical"]
+        epoch = time_from_julian_date(
+            recorded["julianDate"],
+            recorded["fraction"] - longitude / 360 + offset / DAY_S,
+            scale="ut1",
+            delta_t_model="de441-adjusted",
+        )
+        with closing(load_file(self.historical_kernel)) as kernel:
+            sun = kernel[399].at(epoch).observe(kernel[10]).apparent()
+            apparent_ra = float(sun.radec(epoch="date")[0].hours) * 15
+        meridian_residual = (
+            float(epoch.gast) * 15 + longitude - apparent_ra + 180
+        ) % 360 - 180
+        self.assertAlmostEqual(meridian_residual, 0.0, places=7)
+
+        apparent = {**birth, "scale": "local-apparent"}
+        status, selected = self._post("chart", {**options, "historical": apparent})
+        self.assertEqual(status, HTTPStatus.OK, selected)
+        self.assertEqual(selected["timePolicy"], "historical-local-apparent")
+        for field in (
+            "ascendant",
+            "houseCusps",
+            "lunarNodes",
+            "asteroids",
+            "unavailableAsteroids",
+        ):
+            self.assertEqual(alternative[field], selected[field])
+
+    def test_local_solar_conventions_route_at_the_resolved_1550_handoff(self):
+        options = {"latitude": 40, "longitude": 5, "houseSystem": "equal"}
+        cases = (
+            ("local-mean", "DE441", "local-apparent"),
+            ("local-apparent", "DE440", "local-mean"),
+        )
+        for convention, family, alternative_scale in cases:
+            birth = {
+                "dateTime": "1550-01-01T00:15",
+                "calendar": "gregorian",
+                "scale": convention,
+            }
+            status, chart = self._post("chart", {**options, "historical": birth})
+            self.assertEqual(status, HTTPStatus.OK, chart)
+            self.assertEqual(chart["kernel"]["name"], family)
+            [alternative] = chart["timingSensitivity"]["alternatives"]
+            self.assertEqual(alternative["scale"], alternative_scale)
+            self.assertEqual(alternative["status"], "calculated")
+            self.assertAlmostEqual(
+                abs(alternative["ut1OffsetSeconds"]), 254.181, places=2
+            )
+
+    @skipUnless(
+        os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
+        "Provide the extended DE441 kernel to test its early local-apparent boundary.",
+    )
+    def test_local_apparent_uses_an_in_range_seed_at_the_early_de441_boundary(self):
+        options = {"latitude": 40, "longitude": 0, "houseSystem": "equal"}
+        birth = {
+            "dateTime": "-2000-12-31T10:45",
+            "calendar": "gregorian",
+            "scale": "local-apparent",
+        }
+        status, chart = self._post("chart", {**options, "historical": birth})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["kernel"]["profile"], DE441_EXTENDED_PROFILE)
+        mean = next(
+            row
+            for row in chart["timingSensitivity"]["alternatives"]
+            if row["scale"] == "local-mean"
+        )
+        self.assertEqual(
+            (mean["status"], mean["code"]), ("unavailable", "date_out_of_range")
+        )
+        earlier = {**birth, "dateTime": "-2000-12-31T10:30"}
+        status, error = self._post("chart", {**options, "historical": earlier})
+        self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(error["code"], "date_out_of_range")
+
+    @skipUnless(
+        os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
+        "Provide the extended DE441 kernel to test combined historical timing alternatives.",
+    )
+    def test_combined_local_clock_and_delta_t_model_when_both_differ(self):
+        birth = {
+            "dateTime": "-1999-04-01T12:00",
+            "calendar": "gregorian",
+            "scale": "local-apparent",
+        }
+        options = {"latitude": 40, "longitude": 0, "houseSystem": "whole-sign"}
+        status, chart = self._post("chart", {**options, "historical": birth})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        alternatives = {
+            (item["scale"], item["deltaTModel"]): item
+            for item in chart["timingSensitivity"]["alternatives"]
+        }
+        self.assertEqual(
+            set(alternatives),
+            {
+                ("local-mean", "de441-adjusted"),
+                ("local-apparent", "ancient-compatibility"),
+                ("local-mean", "ancient-compatibility"),
+            },
+        )
+        comparison = alternatives["local-mean", "ancient-compatibility"]
+        self.assertEqual(comparison["status"], "calculated")
+        self.assertAlmostEqual(comparison["ut1OffsetSeconds"], -94.987, places=2)
+        status, selected = self._post(
+            "chart",
+            {
+                **options,
+                "historical": {**birth, "scale": "local-mean"},
+                "deltaTModel": "ancient-compatibility",
+            },
+        )
+        self.assertEqual(status, HTTPStatus.OK, selected)
+        self.assertEqual(comparison["ascendant"], selected["ascendant"])
+        self.assertEqual(comparison["houseCusps"], selected["houseCusps"])
 
     def test_shared_clock_preserves_subsecond_handoff_and_cusp_continuity(self):
         payload = {"latitude": 40, "longitude": 0, "houseSystem": "placidus"}
@@ -695,6 +891,7 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
                     self.assertEqual(chart["kernel"]["name"], name)
                     self.assertEqual(chart["deltaTModel"], model)
                     self.assertEqual(chart["eclipticFrame"], frame)
+                    self.assertEqual(chart["timingSensitivity"]["alternatives"], [])
                     charts.append(chart)
                     if scale == "ut1":
                         instant = date_time + "Z"
@@ -786,6 +983,15 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
                     self.assertGreater(abs(adjusted["ascendant"] - compatible["ascendant"]), 1)
                 else:
                     self.assertNotEqual(adjusted["longitudes"]["Moon"], compatible["longitudes"]["Moon"])
+                [scenario] = adjusted["timingSensitivity"]["alternatives"]
+                self.assertEqual(scenario["scale"], scale)
+                self.assertEqual(scenario["deltaTModel"], models[1])
+                self.assertEqual(scenario["ascendant"], compatible["ascendant"])
+                self.assertEqual(scenario["longitudes"], compatible["longitudes"])
+                if scale == "ut1":
+                    self.assertEqual(scenario["ut1OffsetSeconds"], 0.0)
+                else:
+                    self.assertGreater(abs(scenario["ut1OffsetSeconds"]), 1200)
 
 
 @skipUnless(
@@ -797,6 +1003,28 @@ class ConfiguredAsteroidServiceTest(RunningChartServiceTest):
     def setUpClass(cls):
         cls.asteroid_paths = _asteroid_kernel_paths(os.environ["CHART_EPHEMERIS_ASTEROID_DIR"])
         super().setUpClass()
+
+    def test_historical_solar_time_probe_skips_out_of_range_asteroid_kernels(self):
+        status, chart = self._post(
+            "chart",
+            {
+                "historical": {
+                    "dateTime": "1600-02-29T12:00",
+                    "calendar": "julian",
+                    "scale": "local-mean",
+                },
+                "latitude": 40,
+                "longitude": 5,
+                "houseSystem": "equal",
+                "asteroids": ["Ceres"],
+            },
+        )
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["kernel"]["name"], "DE440")
+        [alternative] = chart["timingSensitivity"]["alternatives"]
+        self.assertEqual(alternative["scale"], "local-apparent")
+        self.assertEqual(alternative["status"], "calculated")
+        self.assertEqual(alternative["unavailableAsteroids"], ["Ceres"])
 
     def test_natal_asteroids_match_the_engine_and_are_optional(self):
         instant = "2000-01-15T19:00:00Z"
