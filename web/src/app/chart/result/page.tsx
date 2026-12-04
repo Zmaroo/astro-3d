@@ -11,7 +11,7 @@ import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation
 import {
     ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES,
     UNCONFIRMED_NATAL_POSITION_SETTINGS, formatNatalPositionSettings, matchesNatalPositionSettings,
-    type HistoricalScale, type HouseSystem, type NatalApiError, type NatalChartResponse,
+    type HistoricalScale, type HistoricalTimingAlternative, type HouseSystem, type NatalApiError, type NatalChartResponse,
 } from "@/lib/natalChart";
 import {
     chartResultLink, formatBirthTime, formatHistoricalBirthTime, houseComparisonLink, natalChartRequest,
@@ -96,9 +96,14 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
             ? "Civil time treated as approximate UT1"
             : "Coordinated Universal Time (UTC) converted to terrestrial time (TT)";
     const timingSensitivity = response.historical ? response.timingSensitivity : undefined;
-    const alternatives = timingSensitivity?.alternatives ?? [];
+    const automaticAlternatives = timingSensitivity?.alternatives ?? [];
+    const recordedTime = timingSensitivity?.recordedTime;
+    const alternatives = automaticAlternatives.filter((alternative) => !(
+        alternative.status === "calculated" && recordedTime?.status === "calculated"
+        && alternative.scale === recordedTime.scale && alternative.deltaTModel === recordedTime.deltaTModel
+        && Math.abs(alternative.ut1OffsetSeconds - recordedTime.ut1OffsetSeconds) <= 1e-6
+    ));
     const epoch = input.epoch;
-    const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === input.houseSystem)?.label;
 
     return (
         <section aria-labelledby="chart-timing-heading" className="mb-8 rounded-2xl border border-white/10 bg-neutral-900/50 p-6">
@@ -113,7 +118,7 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
                     <dd>{deltaTModelLabel(response.deltaTModel)} · ΔT {response.deltaTSeconds.toFixed(3)} s</dd>
                 </div>
             </dl>
-            {timingSensitivity && alternatives.length === 0 && (
+            {timingSensitivity && automaticAlternatives.length === 0 && (
                 <p className="mt-3 text-sm text-neutral-400">The available ΔT models agree at this date.</p>
             )}
             {"historical" in epoch && alternatives.length > 0 && (
@@ -121,51 +126,87 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
                     <div>
                         <h3 className="font-semibold text-neutral-200">Compare timing assumptions</h3>
                         <p className="mt-1 text-sm text-neutral-400">
-                            The comparison flags Ascendant sign changes, Ascendant shifts of at least 1°, and changes in house placement or point availability.
+                            The comparison flags changes in signs, houses, point availability, or aspects, and Ascendant shifts of at least 1°.
                         </p>
                     </div>
                     {alternatives.map((alternative) => {
                         const key = `${alternative.scale}-${alternative.deltaTModel}`;
                         const label = `${timeScaleLabel(alternative.scale)} · ${deltaTModelLabel(alternative.deltaTModel)}`;
                         const alternativeEpoch = {
+                            ...epoch,
                             historical: { ...epoch.historical, scale: alternative.scale },
                             deltaTModel: alternative.deltaTModel,
                         };
-                        if (alternative.status === "unavailable") {
-                            return (
-                                <div key={key} className="space-y-2 border-t border-white/10 pt-4">
-                                    <h4 className="font-semibold text-neutral-100">{label}</h4>
-                                    <p className="text-sm text-neutral-400">
-                                        {alternative.code === "house_unavailable" ? `${houseLabel} houses are unavailable for this timing.` : alternative.message}
-                                    </p>
-                                    {alternative.code === "house_unavailable" && (
-                                        <div className="flex flex-wrap gap-x-4 gap-y-2">
-                                            {availableHouseAlternatives(input.houseSystem).map(({ id, label: houseLabel }) => (
-                                                <Link key={id} href={chartResultLink(input, alternativeEpoch, id)} className="text-sm font-semibold text-purple-300 hover:text-purple-200">
-                                                    Use {houseLabel} with this timing
-                                                </Link>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        }
                         return (
-                            <ChartTimingComparison key={key} current={chart} alternative={{
-                                label,
-                                href: chartResultLink(input, alternativeEpoch),
-                                deltaTSeconds: alternative.deltaTSeconds,
-                                ut1OffsetSeconds: alternative.ut1OffsetSeconds,
-                                chart: chartFromPositions(
-                                    alternative.longitudes, alternative.houseCusps, alternative,
-                                    alternative.lunarNodes, alternative.asteroids, alternative,
-                                ),
-                            }} />
+                            <TimingScenario key={key} input={input} current={chart}
+                                alternative={alternative} alternativeEpoch={alternativeEpoch} label={label} />
                         );
                     })}
                 </div>
             )}
+            {"historical" in epoch && epoch.historicalComparison && (
+                <div className="mt-5 space-y-4">
+                    <div>
+                        <h3 className="font-semibold text-neutral-200">Compare recorded times</h3>
+                        <p className="mt-1 text-sm text-neutral-400">
+                            Primary reading · {formatHistoricalBirthTime(epoch.historical)} · {timeScaleLabel(epoch.historical.scale)}
+                        </p>
+                    </div>
+                    {recordedTime ? (
+                        <TimingScenario input={input} current={chart} alternative={recordedTime}
+                            label={`${recordedTime.dateTime.replace("T", " ")} · ${timeScaleLabel(recordedTime.scale)}`}
+                            alternativeEpoch={{
+                                historical: { ...epoch.historical, dateTime: recordedTime.dateTime, scale: recordedTime.scale },
+                                deltaTModel: recordedTime.deltaTModel,
+                                historicalComparison: { dateTime: epoch.historical.dateTime, scale: epoch.historical.scale },
+                            }} />
+                    ) : (
+                        <p className="text-sm text-neutral-400">The chart service did not return a comparison for the alternate reading.</p>
+                    )}
+                </div>
+            )}
         </section>
+    );
+}
+
+function TimingScenario({ input, current, alternative, alternativeEpoch, label }: {
+    input: NatalChartInput;
+    current: ChartResult;
+    alternative: HistoricalTimingAlternative;
+    alternativeEpoch: NatalChartInput["epoch"];
+    label: string;
+}) {
+    if (alternative.status === "unavailable") {
+        const houseLabel = HOUSE_SYSTEMS.find(({ id }) => id === input.houseSystem)?.label;
+        return (
+            <div className="space-y-2 border-t border-white/10 pt-4">
+                <h4 className="font-semibold text-neutral-100">{label}</h4>
+                <p className="text-sm text-neutral-400">
+                    {alternative.code === "house_unavailable" ? `${houseLabel} houses are unavailable for this timing.` : alternative.message}
+                </p>
+                {alternative.code === "house_unavailable" && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                        {availableHouseAlternatives(input.houseSystem).map(({ id, label: houseLabel }) => (
+                            <Link key={id} href={chartResultLink(input, alternativeEpoch, id)} className="text-sm font-semibold text-purple-300 hover:text-purple-200">
+                                Use {houseLabel} with this timing
+                            </Link>
+                        ))}
+                    </div>
+                )}
+            </div>
+        );
+    }
+    return (
+        <ChartTimingComparison current={current} alternative={{
+            label,
+            href: chartResultLink(input, alternativeEpoch),
+            deltaTSeconds: alternative.deltaTSeconds,
+            ut1OffsetSeconds: alternative.ut1OffsetSeconds,
+            chart: chartFromPositions(
+                alternative.longitudes, alternative.houseCusps, alternative,
+                alternative.lunarNodes, alternative.asteroids, alternative,
+            ),
+        }} />
     );
 }
 

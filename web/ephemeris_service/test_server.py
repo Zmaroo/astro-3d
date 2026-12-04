@@ -537,6 +537,10 @@ class ChartServiceTest(RunningChartServiceTest):
             ({"eclipticFrame": ["vondrak"]}, "invalid_ecliptic_frame"),
             ({"deltaTModel": "de441-adjusted"}, "invalid_delta_t_model"),
             ({"deltaTModel": "ancient-compatibility"}, "invalid_delta_t_model"),
+            (
+                {"historicalComparison": {"dateTime": "2000-01-01T12:00", "scale": "ut1"}},
+                "invalid_historical_comparison",
+            ),
             ({"lunarNodes": "both"}, "invalid_lunar_nodes"),
             ({"lunarNodes": None}, "invalid_lunar_nodes"),
             ({"lunarNodes": ["mean"]}, "invalid_lunar_nodes"),
@@ -1128,6 +1132,101 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
             self.assertAlmostEqual(
                 abs(alternative["ut1OffsetSeconds"]), 254.181, places=2
             )
+
+    def test_recorded_time_comparison_recalculates_the_walther_chart(self):
+        # Walther's March 1485 egress, Schöner's 1544 folio O2v (PDF p. 113).
+        # https://www.e-rara.ch/zut/download/pdf/5969309#page=113
+        lilith = "interpolated-black-moon-lilith"
+        birth = {
+            "dateTime": "1485-03-16T17:28",
+            "calendar": "julian",
+            "scale": "local-apparent",
+        }
+        payload = {
+            "historical": birth,
+            "latitude": 49 + 27 / 60,
+            "longitude": 11 + 5 / 60,
+            "houseSystem": "placidus",
+            "derivedPoints": [lilith],
+        }
+        fields = (
+            "deltaTModel", "deltaTSeconds", "ascendant", "midheaven", "longitudes",
+            "houseCusps", "derivedPointLongitudes",
+        )
+        status, primary = self._post("chart", payload)
+        self.assertEqual(status, HTTPStatus.OK, primary)
+        self.assertNotIn("recordedTime", primary["timingSensitivity"])
+        for date_time, scale, offset in (
+            ("1485-03-16T17:28:00", "local-mean", -365.393959),
+            ("1485-03-16T17:34:05.393959", "local-mean", 0.0),
+            ("1485-03-16T17:28:30", "local-apparent", 30.0),
+        ):
+            with self.subTest(date_time=date_time, scale=scale):
+                comparison = {"dateTime": date_time, "scale": scale}
+                status, chart = self._post(
+                    "chart", {**payload, "historicalComparison": comparison}
+                )
+                self.assertEqual(status, HTTPStatus.OK, chart)
+                self.assertEqual(chart["historical"], primary["historical"])
+                self.assertEqual(chart["longitudes"], primary["longitudes"])
+                sensitivity = chart["timingSensitivity"]
+                self.assertEqual(
+                    sensitivity["alternatives"], primary["timingSensitivity"]["alternatives"]
+                )
+                recorded = sensitivity["recordedTime"]
+                self.assertEqual(recorded["status"], "calculated")
+                self.assertEqual(recorded["dateTime"], date_time)
+                self.assertEqual(recorded["scale"], scale)
+                self.assertAlmostEqual(
+                    recorded["ut1OffsetSeconds"], offset, delta=1e-6 if offset == 0 else 0.01
+                )
+                status, reference = self._post(
+                    "chart", {**payload, "historical": {**birth, **comparison}}
+                )
+                self.assertEqual(status, HTTPStatus.OK, reference)
+                for field in fields:
+                    self.assertEqual(recorded[field], reference[field], field)
+
+                if offset < 0:
+                    self.assertLess(primary["derivedPointLongitudes"][lilith], primary["houseCusps"][1])
+                    self.assertGreater(recorded["derivedPointLongitudes"][lilith], recorded["houseCusps"][1])
+                if offset == 0:
+                    self.assertAlmostEqual(recorded["ascendant"], primary["ascendant"], places=7)
+                    self.assertAlmostEqual(
+                        recorded["longitudes"]["Moon"], primary["longitudes"]["Moon"], places=7
+                    )
+
+    def test_historical_recorded_time_comparison_validates_without_discarding_valid_chart(self):
+        payload = {
+            "historical": {"dateTime": "1485-03-16T17:28", "calendar": "julian", "scale": "ut1"},
+            "latitude": 49.45,
+            "longitude": 11 + 5 / 60,
+            "houseSystem": "placidus",
+        }
+        for comparison in (
+            None,
+            [],
+            {"dateTime": "1485-03-16T17:29"},
+            {"dateTime": "1485-03-16T17:29", "scale": "utc"},
+            {"dateTime": "1485-02-30T17:29", "scale": "local-apparent"},
+            {"dateTime": "1485-03-16T17:29", "scale": "ut1", "calendar": "gregorian"},
+        ):
+            with self.subTest(comparison=comparison):
+                status, error = self._post(
+                    "chart", {**payload, "historicalComparison": comparison}
+                )
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_historical_comparison")
+
+        comparison = {"dateTime": "-3000-01-01T12:00", "scale": "tt"}
+        status, chart = self._post("chart", {**payload, "historicalComparison": comparison})
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["historical"]["dateTime"], payload["historical"]["dateTime"])
+        self.assertEqual(len(chart["houseCusps"]), 12)
+        recorded = chart["timingSensitivity"]["recordedTime"]
+        self.assertEqual(recorded["status"], "unavailable")
+        self.assertEqual(recorded["code"], "date_out_of_range")
+        self.assertEqual({key: recorded[key] for key in comparison}, comparison)
 
     @skipUnless(
         os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
