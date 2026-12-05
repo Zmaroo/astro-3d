@@ -83,8 +83,8 @@ function ComputedField({ observation }: { observation: GalileoObservation }) {
                     </p>
                 )}
                 <p>
-                    With a {replayData.nominal_close_pair_arcsec}″ blend threshold, the computed east–west order{" "}
-                    {observation.nominal_comparison.marker_order_matches ? "matches" : "differs from"} the record.
+                    With a {replayData.nominal_close_pair_arcsec}″ blend threshold, the computed point count and east–west order{" "}
+                    {observation.nominal_comparison.marker_order_matches ? "match" : "differ from"} the record.
                 </p>
             </div>
         </figure>
@@ -195,10 +195,12 @@ export function GalileoReplay() {
             <div className="grid gap-4 rounded-xl border border-slate-700 bg-slate-950/80 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="space-y-2">
                     <label htmlFor={sliderId} className="block text-xs font-medium uppercase tracking-wide text-slate-400">Observation</label>
-                    <output htmlFor={sliderId} className="block text-lg font-semibold text-cyan-100" aria-live={playing ? "off" : "polite"}>
-                        January {Number(observation.gregorian_date.slice(8, 10))}, 1610
+                    <output htmlFor={sliderId} className="block" aria-live={playing ? "off" : "polite"} aria-atomic="true">
+                        <span className="block text-lg font-semibold text-cyan-100">
+                            January {Number(observation.gregorian_date.slice(8, 10))}, 1610
+                        </span>{" "}
+                        <span className="block text-xs text-slate-300">{observation.clock} · {modeledTime(observation.ut1)} modeled</span>
                     </output>
-                    <p className="text-xs text-slate-300">{observation.clock} · {modeledTime(observation.ut1)} modeled</p>
                     <input
                         id={sliderId}
                         type="range"
