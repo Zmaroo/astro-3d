@@ -9,7 +9,7 @@ export interface TimingOutcome {
     ut1OffsetSeconds: number;
 }
 
-function angularDifference(from: number, to: number) {
+export function angularDifference(from: number, to: number) {
     return Math.abs(((to - from + 540) % 360) - 180);
 }
 
@@ -18,14 +18,14 @@ function formatAngle(longitude: number) {
     return `${sign} ${(Math.floor(degree * 100) / 100).toFixed(2)}°`;
 }
 
-function formatDifference(degrees: number) {
+export function formatDifference(degrees: number) {
     if (degrees === 0) return "0°";
     if (degrees >= 0.01) return `${degrees.toFixed(3)}°`;
     const arcseconds = degrees * 3600;
     return arcseconds < 0.01 ? "<0.01″" : `${arcseconds.toFixed(2)}″`;
 }
 
-function chartPlacements(chart: ChartResult) {
+export function chartPlacements(chart: ChartResult) {
     const placements = new Map<string, { sign: string; house?: number }>();
     for (const point of chart.planets) placements.set(point.name, point);
     if (chart.lunarNodes) {
@@ -40,11 +40,11 @@ function chartPlacements(chart: ChartResult) {
     return placements;
 }
 
-function aspectKey({ planet1, planet2, type }: AspectData) {
+export function aspectKey({ planet1, planet2, type }: AspectData) {
     return JSON.stringify([[planet1, planet2].sort(), type]);
 }
 
-function aspectLabel({ planet1, planet2, type }: AspectData) {
+export function aspectLabel({ planet1, planet2, type }: AspectData) {
     return `${planet1} ${type} ${planet2}`;
 }
 

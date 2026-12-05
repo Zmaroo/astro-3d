@@ -1228,6 +1228,94 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
         self.assertEqual(recorded["code"], "date_out_of_range")
         self.assertEqual({key: recorded[key] for key in comparison}, comparison)
 
+    def test_historical_time_window_samples_the_recorded_clock_across_julian_midnight(self):
+        birth = {
+            "dateTime": "1700-02-28T23:59:30",
+            "calendar": "julian",
+            "scale": "local-apparent",
+        }
+        payload = {
+            "historical": birth,
+            "latitude": 51.5,
+            "longitude": -0.1,
+            "houseSystem": "placidus",
+            "lunarNodes": "mean",
+            "derivedPoints": ["part-of-fortune"],
+        }
+        status, chart = self._post("chart", {
+            **payload, "historicalTimeWindow": {"earlierMinutes": 1.5, "laterMinutes": 1.5},
+        })
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(chart["historical"]["dateTime"], birth["dateTime"])
+        window = chart["timingSensitivity"]["timeWindow"]
+        self.assertEqual(window["maxSampleSpacingSeconds"], 45)
+        self.assertEqual([item["offsetSeconds"] for item in window["samples"]], [-90, -45, 0, 45, 90])
+        zero = window["samples"][2]
+        self.assertEqual(zero["ut1OffsetSeconds"], 0)
+        for field in ("houseCusps", "longitudes", "lunarNodes", "derivedPointLongitudes"):
+            self.assertEqual(zero[field], chart[field])
+        status, after = self._post("chart", {
+            **payload, "historical": {**birth, "dateTime": "1700-02-29T00:01:00"},
+        })
+        self.assertEqual(status, HTTPStatus.OK, after)
+        self.assertNotIn("timeWindow", after["timingSensitivity"])
+        end_sample = window["samples"][-1]
+        self.assertEqual(end_sample["status"], "calculated")
+        self.assertEqual(end_sample["scale"], birth["scale"])
+        self.assertAlmostEqual(end_sample["ascendant"], after["ascendant"], places=7)
+        self.assertAlmostEqual(end_sample["longitudes"]["Moon"], after["longitudes"]["Moon"], places=7)
+
+    def test_historical_time_window_validates_and_caps_the_sample_count(self):
+        payload = {
+            "historical": {"dateTime": "1715-04-22T09:09:03", "calendar": "julian", "scale": "tt"},
+            "latitude": 51.5, "longitude": -0.1, "houseSystem": "equal",
+        }
+        for window in (
+            None, [], {"earlierMinutes": 5}, {"earlierMinutes": 0, "laterMinutes": 0},
+            {"earlierMinutes": True, "laterMinutes": 5},
+            {"earlierMinutes": 1, "laterMinutes": 720.01},
+            {"earlierMinutes": -1, "laterMinutes": 2},
+        ):
+            with self.subTest(window=window):
+                status, error = self._post("chart", {**payload, "historicalTimeWindow": window})
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_historical_time_window")
+
+        status, chart = self._post("chart", {
+            **payload, "historicalTimeWindow": {"earlierMinutes": 720, "laterMinutes": 720},
+        })
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        window = chart["timingSensitivity"]["timeWindow"]
+        offsets = [sample["offsetSeconds"] for sample in window["samples"]]
+        self.assertEqual((offsets[0], offsets[-1]), (-43200, 43200))
+        self.assertEqual(offsets.count(0), 1)
+        self.assertEqual(len(offsets), 22)
+        self.assertEqual(offsets, sorted(set(offsets)))
+        self.assertAlmostEqual(
+            max(second - first for first, second in zip(offsets, offsets[1:])),
+            window["maxSampleSpacingSeconds"],
+            places=6,
+        )
+
+    @skipUnless(
+        os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
+        "Provide the extended DE441 kernel to test an incomplete time window.",
+    )
+    def test_historical_time_window_keeps_primary_if_sample_is_outside_coverage(self):
+        status, chart = self._post("chart", {
+            "historical": {"dateTime": "-1999-01-01T00:00:30", "calendar": "gregorian", "scale": "tt"},
+            "latitude": 40, "longitude": 0, "houseSystem": "equal",
+            "historicalTimeWindow": {"earlierMinutes": 1, "laterMinutes": 0},
+        })
+        self.assertEqual(status, HTTPStatus.OK, chart)
+        self.assertEqual(len(chart["houseCusps"]), 12)
+        unavailable, primary = chart["timingSensitivity"]["timeWindow"]["samples"]
+        self.assertEqual(unavailable["offsetSeconds"], -60)
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertEqual(unavailable["code"], "date_out_of_range")
+        self.assertEqual(primary["status"], "calculated")
+        self.assertEqual(primary["ascendant"], chart["ascendant"])
+
     @skipUnless(
         os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
         "Provide the extended DE441 kernel to test its early local-apparent boundary.",

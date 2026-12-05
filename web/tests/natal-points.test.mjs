@@ -42,6 +42,27 @@ const longitudes = {
 };
 const cusps = Array.from({ length: 12 }, (_, index) => index * 30);
 
+test("Historical time window settings survive result, edit, and house comparison links", () => {
+    const query = new URLSearchParams({
+        historical: "1715-04-22T09:09:03", calendar: "julian", scale: "local-apparent",
+        earlierMinutes: "0.25", laterMinutes: "4", lat: "51.51438", lon: "-0.10922", house: "placidus",
+    });
+    const parsed = readNatalChartLink(query);
+    assert.ok(parsed.input, parsed.message);
+    const expected = { earlierMinutes: 0.25, laterMinutes: 4 };
+    assert.deepEqual(natalChartRequest(parsed.input).historicalTimeWindow, expected);
+    assert.equal(
+        Object.hasOwn(natalChartRequest(parsed.input, "equal", { includeHistoricalTimeWindow: false }), "historicalTimeWindow"),
+        false,
+    );
+    for (const link of [chartResultLink(parsed.input), houseComparisonLink(parsed.input), parsed.editHref]) {
+        const { searchParams } = new URL(link, "http://localhost");
+        assert.equal(searchParams.get("earlierMinutes"), "0.25");
+        assert.equal(searchParams.get("laterMinutes"), "4");
+        assert.deepEqual(natalChartRequest(readNatalChartLink(searchParams).input).historicalTimeWindow, expected);
+    }
+});
+
 test("Natal aspects include all calculated points and wrap across 0°", () => {
     const chart = chartFromPositions(
         longitudes, cusps, { ascendant: 0, midheaven: 272 },

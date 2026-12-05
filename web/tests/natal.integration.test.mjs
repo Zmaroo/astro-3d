@@ -576,6 +576,34 @@ test("The natal route rejects recorded comparisons for civil or invalid historic
     }
 });
 
+test("A historical time window samples both sides of Halley's recorded contact", async () => {
+    const historical = { dateTime: "1715-04-22T09:09:03", calendar: "julian", scale: "local-apparent" };
+    const input = {
+        historical, latitude: 51.51438383581459, longitude: -0.1092168657445023,
+        houseSystem: "placidus", derivedPoints: ["interpolated-black-moon-lilith"],
+    };
+    const historicalTimeWindow = { earlierMinutes: 1, laterMinutes: 4 };
+    const [sampled, latest, invalidCivil] = await Promise.all([
+        natalRequest("chart", { ...input, historicalTimeWindow }),
+        natalRequest("chart", { ...input, historical: { ...historical, dateTime: "1715-04-22T09:13:03" } }),
+        natalRequest("chart", { ...denver, instant, houseSystem: "placidus", historicalTimeWindow }),
+    ]);
+    assert.equal(sampled.status, 200, JSON.stringify(sampled.response));
+    assert.equal(latest.status, 200, JSON.stringify(latest.response));
+    assert.equal(invalidCivil.status, 422);
+    assert.equal(invalidCivil.response.code, "invalid_historical_time_window");
+    const window = sampled.response.timingSensitivity.timeWindow;
+    assert.equal(window.maxSampleSpacingSeconds, 60);
+    assert.deepEqual(window.samples.map(({ offsetSeconds }) => offsetSeconds), [-60, 0, 60, 120, 180, 240]);
+    const primary = window.samples[1];
+    const end = window.samples.at(-1);
+    assertTimingChart(primary, sampled.response, "local-apparent");
+    assert.equal(end.status, "calculated");
+    assert.ok(Math.abs(end.ascendant - latest.response.ascendant) < 1e-7);
+    assert.ok(Math.abs(end.longitudes.Moon - latest.response.longitudes.Moon) < 1e-7);
+    assert.ok(Math.abs(end.ascendant - primary.ascendant) > 0.7);
+});
+
 test("Charts at 2000 BCE preserve independent frame and Earth rotation choices", async () => {
     const historical = { dateTime: "-1999-01-01T12:00", calendar: "gregorian", scale: "tt" };
     const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical, lunarNodes: "true" };

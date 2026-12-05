@@ -35,7 +35,7 @@ async function loadHouseSystem(input: NatalChartInput, id: HouseSystem, signal: 
         const response = await fetch("/api/natal/chart", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(natalChartRequest(input, id)),
+            body: JSON.stringify(natalChartRequest(input, id, { includeHistoricalTimeWindow: false })),
             signal,
         });
         const data: NatalChartResponse | NatalApiError = await response.json();

@@ -54,6 +54,8 @@ DE441_EXTENDED_PROFILE = "de441-2000-bce"
 HISTORICAL_DELTA_T_MODEL: DeltaTModel = "de441-adjusted"
 HISTORICAL_SCALES = ("tt", "ut1", "local-mean", "local-apparent")
 LOCAL_SOLAR_SCALES = ("local-mean", "local-apparent")
+HISTORICAL_TIME_WINDOW_MAX_MINUTES = 720
+HISTORICAL_TIME_WINDOW_MAX_INTERVALS = 21
 ASTEROID_KERNEL_SHA256 = {
     "Ceres": "8edbc547ae09013a3a40768bd4006a4113ceae120255186a236160fff91bf404",
     "Pallas": "0d7341631f89401992c7baa0f3e531f073cd0a823a2d50cc5865b98f8de8b993",
@@ -364,6 +366,59 @@ def _historical_comparison(
         raise _invalid("invalid_historical_comparison", message) from exc
 
 
+def _historical_time_window(
+    value: object, primary: HistoricalEpoch | None
+) -> tuple[float, float]:
+    code = "invalid_historical_time_window"
+    if primary is None:
+        raise _invalid(code, "Choose Historical date to compare a time window.")
+    message = "Enter 0 to 720 minutes for each side of the time window, with at least one side greater than zero."
+    if not isinstance(value, dict) or set(value) != {"earlierMinutes", "laterMinutes"}:
+        raise _invalid(code, message)
+    earlier = value["earlierMinutes"]
+    later = value["laterMinutes"]
+    for minutes in (earlier, later):
+        if (
+            isinstance(minutes, bool)
+            or not isinstance(minutes, (int, float))
+            or not 0 <= minutes <= HISTORICAL_TIME_WINDOW_MAX_MINUTES
+        ):
+            raise _invalid(code, message)
+    if earlier == later == 0:
+        raise _invalid(code, message)
+    return float(earlier), float(later)
+
+
+def _historical_time_window_offsets(
+    earlier_minutes: float, later_minutes: float
+) -> tuple[list[float], float]:
+    earlier_count = ceil(earlier_minutes)
+    later_count = ceil(later_minutes)
+    limit = HISTORICAL_TIME_WINDOW_MAX_INTERVALS
+    # Reserve zero as a sample. For long windows, share the remaining sample
+    # slots in proportion to each side's duration, reserving its endpoint.
+    if earlier_count + later_count > limit:
+        if earlier_count and later_count:
+            proportional = round(limit * earlier_minutes / (earlier_minutes + later_minutes))
+            earlier_count = min(limit - 1, max(1, proportional))
+        else:
+            earlier_count = limit if earlier_count else 0
+        later_count = limit - earlier_count
+
+    earlier_seconds = earlier_minutes * 60
+    later_seconds = later_minutes * 60
+    offsets = [
+        *(-earlier_seconds * (i / earlier_count) for i in range(earlier_count, 0, -1)),
+        0.0,
+        *(later_seconds * (i / later_count) for i in range(1, later_count + 1)),
+    ]
+    spacing = max(
+        earlier_seconds / earlier_count if earlier_count else 0.0,
+        later_seconds / later_count if later_count else 0.0,
+    )
+    return offsets, spacing
+
+
 def _uses_historical_kernel(epoch: Time) -> bool:
     # Compare TT in two parts to preserve the exact handoff.
     return (epoch.whole - DE440_HANDOFF_TT) + epoch.tt_fraction < 0
@@ -584,6 +639,11 @@ def calculate_chart(
         if "historicalComparison" in payload
         else None
     )
+    time_window = (
+        _historical_time_window(payload["historicalTimeWindow"], historical)
+        if "historicalTimeWindow" in payload
+        else None
+    )
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
     raw_system = payload.get("houseSystem")
@@ -692,6 +752,9 @@ def calculate_chart(
             raise _date_out_of_range(exc, active_engine) from exc
 
     chart = chart_at(selected_engine, epoch, scale, delta_t_model)
+    primary_snapshot = _chart_snapshot(
+        chart, lunar_nodes, requested_asteroids, requested_stars, include_speeds
+    )
 
     result: dict[str, object] = {
         **birth,
@@ -701,7 +764,7 @@ def calculate_chart(
         "observer": observer,
         "elevationM": elevation_m,
         "eclipticFrame": chart.ecliptic_frame,
-        **_chart_snapshot(chart, lunar_nodes, requested_asteroids, requested_stars, include_speeds),
+        **primary_snapshot,
         "moonFraction": chart.moon_fraction,
         "engineVersion": chart_ephemeris.__version__,
         "kernel": kernel,
@@ -796,6 +859,41 @@ def calculate_chart(
                 sensitivity["recordedTime"] = {
                     **recorded_variant, "dateTime": recorded_comparison["dateTime"],
                 }
+        if time_window is not None:
+            earlier, later = time_window
+            offsets, spacing = _historical_time_window_offsets(earlier, later)
+            samples = []
+            for offset in offsets:
+                if offset == 0:
+                    sample = {
+                        "scale": convention,
+                        "deltaTModel": delta_t_model,
+                        "status": "calculated",
+                        "deltaTSeconds": chart.delta_t_seconds,
+                        "ut1OffsetSeconds": 0.0,
+                        **primary_snapshot,
+                    }
+                else:
+                    # Shift the recorded clock before converting it to TT or
+                    # UT1, so each apparent solar sample has its own equation of time.
+                    days, fraction = divmod(historical["fraction"] + offset / DAY_S, 1.0)
+                    shifted: HistoricalEpoch = {
+                        **historical,
+                        "julianDate": historical["julianDate"] + int(days),
+                        "fraction": fraction,
+                    }
+                    comparison = alternative(
+                        shifted, convention, delta_t_model, include_equivalent=True
+                    )
+                    assert comparison is not None  # Time windows keep equivalent instants.
+                    sample = comparison
+                samples.append({"offsetSeconds": offset, **sample})
+            sensitivity["timeWindow"] = {
+                "earlierMinutes": earlier,
+                "laterMinutes": later,
+                "maxSampleSpacingSeconds": spacing,
+                "samples": samples,
+            }
         result["timingSensitivity"] = sensitivity
     return result
 

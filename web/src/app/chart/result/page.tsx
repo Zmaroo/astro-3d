@@ -18,6 +18,7 @@ import {
     readNatalChartLink, type NatalChartInput,
 } from "@/lib/natalChartLink";
 import ChartTimingComparison from "./ChartTimingComparison";
+import ChartTimingWindow from "./ChartTimingWindow";
 
 type LoadState =
     | { status: "loading" }
@@ -98,6 +99,7 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
     const timingSensitivity = response.historical ? response.timingSensitivity : undefined;
     const automaticAlternatives = timingSensitivity?.alternatives ?? [];
     const recordedTime = timingSensitivity?.recordedTime;
+    const timeWindow = timingSensitivity?.timeWindow;
     const alternatives = automaticAlternatives.filter((alternative) => !(
         alternative.status === "calculated" && recordedTime?.status === "calculated"
         && alternative.scale === recordedTime.scale && alternative.deltaTModel === recordedTime.deltaTModel
@@ -118,6 +120,20 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
                     <dd>{deltaTModelLabel(response.deltaTModel)} · ΔT {response.deltaTSeconds.toFixed(3)} s</dd>
                 </div>
             </dl>
+            {"historical" in epoch && epoch.historicalTimeWindow && (
+                timeWindow ? (
+                    <ChartTimingWindow current={chart} study={timeWindow} selectedPoints={[
+                        ...input.asteroids,
+                        ...input.fixedStars,
+                        ...DERIVED_POINTS.filter(({ id }) => input.derivedPoints.includes(id)).map(({ label }) => label),
+                    ]} />
+                ) : (
+                    <div className="mt-5 space-y-2">
+                        <h3 className="font-semibold text-neutral-200">Historical time window</h3>
+                        <p className="text-sm text-neutral-400">The chart service did not return samples for this time window.</p>
+                    </div>
+                )
+            )}
             {timingSensitivity && automaticAlternatives.length === 0 && (
                 <p className="mt-3 text-sm text-neutral-400">The available ΔT models agree at this date.</p>
             )}
