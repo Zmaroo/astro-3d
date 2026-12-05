@@ -1,0 +1,517 @@
+{
+  "source_report_sha256": "38399b29b567ceb1c2f47e4f8c078532ad36c18f2f3d924a41196d3c34ab9929",
+  "input_sha256": "0fc524ba3bc4e51ff8d5b39778b2bba3368e618f63cbc31e85db00258666f2be",
+  "planet_kernel_sha256": "a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5",
+  "satellite_kernel_sha256": "fb2bd70ed6a00980bbd0a00525bceae566c52cd415083db873ddbdf1ca1b1792",
+  "satellite_kernel_source": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/jup365.bsp",
+  "site": {
+    "name": "Padua, Italy",
+    "latitude_deg": 45.4064,
+    "longitude_deg_east": 11.8768,
+    "elevation_m": 15,
+    "note": "Representative present-day coordinates for central Padua. The observing rooftop and west horizon are unspecified."
+  },
+  "nominal_close_pair_arcsec": 30,
+  "snapshots": [
+    {
+      "id": "1610-01-07",
+      "gregorian_date": "1610-01-07",
+      "clock": "First hour of the ensuing night",
+      "clock_offset_minutes": 60,
+      "source": {
+        "folio": "17r",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00041.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "east"
+          },
+          {
+            "side": "east"
+          },
+          {
+            "side": "west"
+          }
+        ],
+        "notes": "Two star-like points east and one west of Jupiter. Galileo gives a diagram and comments on the intervals, with no numerical separations."
+      },
+      "sunset_ut1": "1610-01-07T15:46:46Z",
+      "ut1": "1610-01-07T16:46:46Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 23.053930125136514,
+        "altitude_degrees": 35.878291639631286
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": 135.0077434416596,
+          "north_arcsec": 10.823794298263596,
+          "center_distance_arcsec": 135.44092898860723,
+          "status": "visible"
+        },
+        "europa": {
+          "east_arcsec": 139.26918696203225,
+          "north_arcsec": 5.611642504176452,
+          "center_distance_arcsec": 139.3821973909123,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": -325.75774612238536,
+          "north_arcsec": -32.75945441622891,
+          "center_distance_arcsec": 327.4008055019879,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": 545.8360417320033,
+          "north_arcsec": 55.288061593009985,
+          "center_distance_arcsec": 548.6289508101519,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": true,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "callisto"
+            ]
+          },
+          {
+            "members": [
+              "europa",
+              "io"
+            ]
+          },
+          {
+            "members": [
+              "ganymede"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "1610-01-13",
+      "gregorian_date": "1610-01-13",
+      "clock": "No hour stated in the printing",
+      "clock_offset_minutes": 60,
+      "source": {
+        "folio": "18v",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00044.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "east",
+            "distance_arcsec": 120,
+            "measurement_from": "jupiter"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 60,
+            "measurement_from": "jupiter"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 60,
+            "measurement_from": "previous_marker"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 60,
+            "measurement_from": "previous_marker"
+          }
+        ],
+        "notes": "First account of four points. The middle western point lies slightly north of the line. The model's one-hour marker is a reference within a sensitivity window."
+      },
+      "sunset_ut1": "1610-01-13T15:53:48Z",
+      "ut1": "1610-01-13T16:53:48Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 22.729115687811113,
+        "altitude_degrees": 41.55214596948272
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": -113.34865823468677,
+          "north_arcsec": -13.176065580405245,
+          "center_distance_arcsec": 114.11190541693578,
+          "status": "visible"
+        },
+        "europa": {
+          "east_arcsec": 102.59030499261203,
+          "north_arcsec": 16.220136504155448,
+          "center_distance_arcsec": 103.86463989207196,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": -81.28354632314652,
+          "north_arcsec": -22.7219859505191,
+          "center_distance_arcsec": 84.39966493714726,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": -150.57567381848986,
+          "north_arcsec": -33.69139455192326,
+          "center_distance_arcsec": 154.29887493495093,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": true,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "europa"
+            ]
+          },
+          {
+            "members": [
+              "ganymede"
+            ]
+          },
+          {
+            "members": [
+              "io"
+            ]
+          },
+          {
+            "members": [
+              "callisto"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "1610-01-15-hour-3",
+      "gregorian_date": "1610-01-15",
+      "clock": "Third hour of the night",
+      "clock_offset_minutes": 180,
+      "source": {
+        "folio": "18v–19r",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00045.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "west",
+            "distance_arcsec": 120,
+            "measurement_from": "jupiter"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 120,
+            "measurement_from": "previous_marker"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 120,
+            "measurement_from": "previous_marker"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 240,
+            "measurement_from": "previous_marker"
+          }
+        ],
+        "notes": "Four points all west of Jupiter. The third point from Jupiter is slightly north of the line."
+      },
+      "sunset_ut1": "1610-01-15T15:56:19Z",
+      "ut1": "1610-01-15T18:56:19Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 22.608447948993547,
+        "altitude_degrees": 61.54060646248439
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": -112.14176524568894,
+          "north_arcsec": -6.761842810173609,
+          "center_distance_arcsec": 112.34544055094169,
+          "status": "visible"
+        },
+        "europa": {
+          "east_arcsec": -182.35058975417948,
+          "north_arcsec": -20.74968314495744,
+          "center_distance_arcsec": 183.52734533480634,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": -294.3659471194925,
+          "north_arcsec": -18.693712479243633,
+          "center_distance_arcsec": 294.95892046322734,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": -511.7018539217887,
+          "north_arcsec": -56.756212984234814,
+          "center_distance_arcsec": 514.8398086649937,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": true,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "io"
+            ]
+          },
+          {
+            "members": [
+              "europa"
+            ]
+          },
+          {
+            "members": [
+              "ganymede"
+            ]
+          },
+          {
+            "members": [
+              "callisto"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "1610-01-15-hour-7",
+      "gregorian_date": "1610-01-15",
+      "clock": "Seventh hour of the night",
+      "clock_offset_minutes": 420,
+      "source": {
+        "folio": "19r",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00045.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "west",
+            "distance_arcsec": 180,
+            "measurement_from": "jupiter"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 60,
+            "measurement_from": "previous_marker"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 270,
+            "measurement_from": "previous_marker"
+          }
+        ],
+        "notes": "Three points all west of Jupiter. Galileo also records the two middle objects as 30 arcseconds apart or less at a still later time."
+      },
+      "sunset_ut1": "1610-01-15T15:56:19Z",
+      "ut1": "1610-01-15T22:56:19Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 22.598615188532026,
+        "altitude_degrees": 49.3360296389542
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": -53.52422896241837,
+          "north_arcsec": 0.7435480083755099,
+          "center_distance_arcsec": 53.52939332379417,
+          "status": "visible"
+        },
+        "europa": {
+          "east_arcsec": -205.34496281231287,
+          "north_arcsec": -20.68549755366036,
+          "center_distance_arcsec": 206.38421208027566,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": -267.1629262524598,
+          "north_arcsec": -14.34438999628687,
+          "center_distance_arcsec": 267.5477344846853,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": -529.3554510136487,
+          "north_arcsec": -57.255813331079715,
+          "center_distance_arcsec": 532.4428541068437,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": false,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "io"
+            ]
+          },
+          {
+            "members": [
+              "europa"
+            ]
+          },
+          {
+            "members": [
+              "ganymede"
+            ]
+          },
+          {
+            "members": [
+              "callisto"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "1610-01-17",
+      "gregorian_date": "1610-01-17",
+      "clock": "30 minutes after sunset",
+      "clock_offset_minutes": 30,
+      "source": {
+        "folio": "19r–19v",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00046.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "east",
+            "distance_arcsec": 180,
+            "measurement_from": "jupiter"
+          },
+          {
+            "side": "west",
+            "distance_arcsec": 660,
+            "measurement_from": "jupiter"
+          }
+        ],
+        "notes": "One eastern and one western point. A much later entry records another eastern point emerging, possibly previously merged."
+      },
+      "sunset_ut1": "1610-01-17T15:58:55Z",
+      "ut1": "1610-01-17T16:28:55Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 22.495443824145326,
+        "altitude_degrees": 40.14752375523502
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": -68.90887750441148,
+          "north_arcsec": -1.0965039331488082,
+          "center_distance_arcsec": 68.91760094210757,
+          "status": "visible"
+        },
+        "europa": {
+          "east_arcsec": 201.30829692604823,
+          "north_arcsec": 20.784640419608156,
+          "center_distance_arcsec": 202.37843546184104,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": 190.162061046653,
+          "north_arcsec": 30.22182923117753,
+          "center_distance_arcsec": 192.5486104559077,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": -581.3471389516307,
+          "north_arcsec": -49.43321243742782,
+          "center_distance_arcsec": 583.4450381803507,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": false,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "europa",
+              "ganymede"
+            ]
+          },
+          {
+            "members": [
+              "io"
+            ]
+          },
+          {
+            "members": [
+              "callisto"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "1610-01-17-late",
+      "gregorian_date": "1610-01-17",
+      "clock": "Four hours later, roughly the fifth hour",
+      "clock_offset_minutes": 270,
+      "source": {
+        "folio": "19v",
+        "image_url": "https://images.lib.cam.ac.uk/iiif/PR-ADAMS-00005-00061-00001-000-00046.jp2/full/!1250,1500/0/default.jpg"
+      },
+      "observed": {
+        "markers_east_to_west": [
+          {
+            "side": "east"
+          },
+          {
+            "side": "east",
+            "distance_arcsec": 20,
+            "measurement_from": "previous_marker"
+          },
+          {
+            "side": "west"
+          }
+        ],
+        "notes": "A third point emerges on the east. The more central eastern point is slightly south of the line and 20 arcseconds from the other eastern point."
+      },
+      "sunset_ut1": "1610-01-17T15:58:55Z",
+      "ut1": "1610-01-17T20:28:55Z",
+      "jupiter": {
+        "angular_semidiameter_arcsec": 22.485449964040747,
+        "altitude_degrees": 65.90648985144792
+      },
+      "moons": {
+        "io": {
+          "east_arcsec": 5.410492102018886,
+          "north_arcsec": 6.478109619366904,
+          "center_distance_arcsec": 8.44033938819287,
+          "status": "occulted"
+        },
+        "europa": {
+          "east_arcsec": 210.36041608490393,
+          "north_arcsec": 19.325622821894882,
+          "center_distance_arcsec": 211.24626348157793,
+          "status": "visible"
+        },
+        "ganymede": {
+          "east_arcsec": 228.30654886036234,
+          "north_arcsec": 32.25407139525411,
+          "center_distance_arcsec": 230.57364045942077,
+          "status": "visible"
+        },
+        "callisto": {
+          "east_arcsec": -573.2523924539815,
+          "north_arcsec": -47.49258841432807,
+          "center_distance_arcsec": 575.2163316348929,
+          "status": "visible"
+        }
+      },
+      "nominal_comparison": {
+        "marker_order_matches": false,
+        "markers_east_to_west": [
+          {
+            "members": [
+              "ganymede",
+              "europa"
+            ]
+          },
+          {
+            "members": [
+              "callisto"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
