@@ -604,6 +604,33 @@ test("A historical time window samples both sides of Halley's recorded contact",
     assert.ok(Math.abs(end.ascendant - primary.ascendant) > 0.7);
 });
 
+test("Refining matching historical window endpoints can reveal intermediate chart changes", async () => {
+    // Constructed DE440 case near polar solar culmination with about nine seconds of daylight.
+    const input = {
+        historical: { dateTime: "2000-01-22T12:00:00", calendar: "gregorian", scale: "ut1" },
+        latitude: 70.23162324664182, longitude: 2.874241695179908,
+        houseSystem: "equal", derivedPoints: ["part-of-fortune"],
+        historicalTimeWindow: { earlierMinutes: 0, laterMinutes: 1 },
+    };
+    const baseline = await natalRequest("chart", input);
+    const refinement = await natalRequest("chart", {
+        ...input, historicalTimeWindowRefinement: { startOffsetSeconds: 0, endOffsetSeconds: 60 },
+    });
+    assert.equal(baseline.status, 200, JSON.stringify(baseline.response));
+    assert.equal(refinement.status, 200, JSON.stringify(refinement.response));
+    const coarse = baseline.response.timingSensitivity.timeWindow.samples;
+    assert.deepEqual(coarse.map(({ offsetSeconds }) => offsetSeconds), [0, 60]);
+    assert.ok(coarse.every(({ partOfFortuneSect }) => partOfFortuneSect === "night"));
+    const { samples, maxSampleSpacingSeconds } = refinement.response.timingSensitivity.timeWindow;
+    assert.equal(samples.length, 22);
+    assert.ok(maxSampleSpacingSeconds < 3);
+    assert.deepEqual([samples[0].offsetSeconds, samples.at(-1).offsetSeconds], [0, 60]);
+    const daytime = samples.filter(({ partOfFortuneSect }) => partOfFortuneSect === "day");
+    assert.equal(daytime.length, 3);
+    assert.ok(daytime.every(({ offsetSeconds }) => offsetSeconds > 18 && offsetSeconds < 28));
+    assert.deepEqual(refinement.response.longitudes, baseline.response.longitudes);
+});
+
 test("Charts at 2000 BCE preserve independent frame and Earth rotation choices", async () => {
     const historical = { dateTime: "-1999-01-01T12:00", calendar: "gregorian", scale: "tt" };
     const input = { latitude: 19.826, longitude: -155.47, houseSystem: "placidus", historical, lunarNodes: "true" };

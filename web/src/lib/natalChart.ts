@@ -251,6 +251,11 @@ export interface HistoricalTimeWindowStudy extends HistoricalTimeWindow {
     samples: (HistoricalTimingAlternative & { offsetSeconds: number })[];
 }
 
+export interface HistoricalTimeWindowInterval {
+    startOffsetSeconds: number;
+    endOffsetSeconds: number;
+}
+
 export type NatalChartResponse = NatalChartFields & (
     | {
         instant: string;

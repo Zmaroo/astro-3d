@@ -1297,6 +1297,58 @@ class HistoricalChartServiceTest(RunningChartServiceTest):
             places=6,
         )
 
+    def test_refinement_samples_only_the_requested_interval_in_the_recorded_clock(self):
+        birth = {"dateTime": "1715-04-22T09:09:03", "calendar": "julian", "scale": "local-apparent"}
+        options = {"latitude": 51.51438383581459, "longitude": -0.1092168657445023, "houseSystem": "placidus"}
+        status, result = self._post("chart", {
+            **options,
+            "historical": birth,
+            "historicalTimeWindow": {"earlierMinutes": 0.5, "laterMinutes": 0.5},
+            "historicalTimeWindowRefinement": {"startOffsetSeconds": 20, "endOffsetSeconds": 30},
+        })
+        self.assertEqual(status, HTTPStatus.OK, result)
+        self.assertEqual(result["historical"]["dateTime"], birth["dateTime"])
+        study = result["timingSensitivity"]["timeWindow"]
+        self.assertEqual((study["earlierMinutes"], study["laterMinutes"]), (0.5, 0.5))
+        self.assertEqual(study["maxSampleSpacingSeconds"], 1)
+        self.assertEqual([sample["offsetSeconds"] for sample in study["samples"]], list(range(20, 31)))
+        status, reference = self._post("chart", {
+            **options, "historical": {**birth, "dateTime": "1715-04-22T09:09:33"},
+        })
+        self.assertEqual(status, HTTPStatus.OK, reference)
+        end = study["samples"][-1]
+        self.assertEqual(end["scale"], birth["scale"])
+        self.assertAlmostEqual(end["ascendant"], reference["ascendant"], places=7)
+        self.assertAlmostEqual(end["longitudes"]["Moon"], reference["longitudes"]["Moon"], places=7)
+
+    def test_refinement_rejects_requests_outside_the_original_time_window(self):
+        options = {
+            "historical": {"dateTime": "1715-04-22T09:09:03", "calendar": "julian", "scale": "tt"},
+            "latitude": 51.5, "longitude": -0.1, "houseSystem": "equal",
+        }
+        status, error = self._post("chart", {
+            **options,
+            "historicalTimeWindowRefinement": {"startOffsetSeconds": 0, "endOffsetSeconds": 1},
+        })
+        self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(error["code"], "invalid_historical_time_window_refinement")
+        for interval in (
+            None,
+            {"startOffsetSeconds": -61, "endOffsetSeconds": 0},
+            {"startOffsetSeconds": 0, "endOffsetSeconds": 61},
+            {"startOffsetSeconds": 12, "endOffsetSeconds": 3},
+            {"startOffsetSeconds": 0, "endOffsetSeconds": 0},
+            {"startOffsetSeconds": False, "endOffsetSeconds": 5},
+        ):
+            with self.subTest(interval=interval):
+                status, error = self._post("chart", {
+                    **options,
+                    "historicalTimeWindow": {"earlierMinutes": 1, "laterMinutes": 1},
+                    "historicalTimeWindowRefinement": interval,
+                })
+                self.assertEqual(status, HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertEqual(error["code"], "invalid_historical_time_window_refinement")
+
     @skipUnless(
         os.environ.get("CHART_EPHEMERIS_EXTENDED_HISTORICAL_KERNEL"),
         "Provide the extended DE441 kernel to test an incomplete time window.",

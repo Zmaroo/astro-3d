@@ -389,12 +389,39 @@ def _historical_time_window(
     return float(earlier), float(later)
 
 
+def _historical_time_window_refinement(
+    value: object, time_window: tuple[float, float] | None
+) -> tuple[float, float]:
+    code = "invalid_historical_time_window_refinement"
+    if time_window is None:
+        raise _invalid(code, "Choose a historical time window to refine part of it.")
+    message = "Choose a start and end offset in seconds within the historical time window, with the start before the end."
+    if not isinstance(value, dict) or set(value) != {"startOffsetSeconds", "endOffsetSeconds"}:
+        raise _invalid(code, message)
+    start = value["startOffsetSeconds"]
+    end = value["endOffsetSeconds"]
+    earlier, later = time_window
+    if any(isinstance(offset, bool) or not isinstance(offset, (int, float)) for offset in (start, end)):
+        raise _invalid(code, message)
+    if not -earlier * 60 <= start < end <= later * 60:
+        raise _invalid(code, message)
+    return float(start), float(end)
+
+
 def _historical_time_window_offsets(
-    earlier_minutes: float, later_minutes: float
+    earlier_minutes: float, later_minutes: float,
+    refinement: tuple[float, float] | None = None,
 ) -> tuple[list[float], float]:
+    limit = HISTORICAL_TIME_WINDOW_MAX_INTERVALS
+    if refinement is not None:
+        start, end = refinement
+        # Subdivide only the selected interval. Keep its exact endpoints.
+        intervals = min(limit, ceil(end - start))
+        spacing = (end - start) / intervals
+        return [start, *(start + i * spacing for i in range(1, intervals)), end], spacing
+
     earlier_count = ceil(earlier_minutes)
     later_count = ceil(later_minutes)
-    limit = HISTORICAL_TIME_WINDOW_MAX_INTERVALS
     # Reserve zero as a sample. For long windows, share the remaining sample
     # slots in proportion to each side's duration, reserving its endpoint.
     if earlier_count + later_count > limit:
@@ -644,6 +671,11 @@ def calculate_chart(
         if "historicalTimeWindow" in payload
         else None
     )
+    time_window_refinement = (
+        _historical_time_window_refinement(payload["historicalTimeWindowRefinement"], time_window)
+        if "historicalTimeWindowRefinement" in payload
+        else None
+    )
     latitude = _coordinate(payload.get("latitude"), "Latitude", 90)
     longitude = _coordinate(payload.get("longitude"), "Longitude", 180)
     raw_system = payload.get("houseSystem")
@@ -861,7 +893,9 @@ def calculate_chart(
                 }
         if time_window is not None:
             earlier, later = time_window
-            offsets, spacing = _historical_time_window_offsets(earlier, later)
+            offsets, spacing = _historical_time_window_offsets(
+                earlier, later, refinement=time_window_refinement
+            )
             samples = []
             for offset in offsets:
                 if offset == 0:
