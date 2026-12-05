@@ -139,6 +139,14 @@ Open **Sky replays → Halley’s Comet** or choose **Comets** under **Explore s
 
 The bundled JPL Horizons kernel supplies geometric positions around both visits and the present epoch. The Python service reads this Type 21 kernel with SpiceyPy, installed by the same `[asteroids]` wheel extra shown above. The app keeps the Giotto observation credit next to the photo. The scene illustrates the coma and anti-solar ion tail and exaggerates the display size. [Orbit source and benchmark](HALLEY_EPHEMERIS_SOURCES.md) · [Giotto photo source](HALLEY_IMAGE_SOURCES.md)
 
+## Galileo’s Jupiter observations
+
+Open **Sky replays → Galileo’s Jupiter** to step or play through the six recorded Padua observations from January 7, 13, 15 and 17, 1610. The computed panel shows north up and east left, using the same angular scale across frames. Galileo’s panel preserves the recorded number and order of marks, with schematic spacing and a link to the corresponding page. The clock label explains the historical time and shows the modeled instant in UT1.
+
+The offline replay loads fixed apparent position samples from the Chart Ephemeris reconstruction with DE440 and JPL JUP365. The data distinguish occultation by Jupiter from eclipse in its shadow. A geometric transit is flagged separately, and close sources remain distinct in the calculation even when they could have blended in Galileo’s telescope. [Cambridge’s first edition](https://cudl.lib.cam.ac.uk/view/PR-ADAMS-00005-00061-00001/5) · [Galileo’s autograph observing diary](https://brunelleschi.imss.fi.it/galileopalazzostrozzi/oggetto/GalileoGalileiDiarioAutografoOsservazioniGiove.html) · [JPL JUP365](https://ssd.jpl.nasa.gov/sats/ephem/files.html)
+
+The bundled dataset records the SHA-256 of the full Chart Ephemeris report, `ephemeris-provenance/evidence/2026-12-04/galileo-jovian-1610-results.json`. Its times, source markers, calculated positions and 30″ close-pair comparison come from that report.
+
 ## Orbit trails
 
 Orbit trails are off by default. Select **Orbit trails** (shown as **Orbits** on smaller screens) next to **Explore sky** to draw them. The browser requests the trail data only while the option is on.

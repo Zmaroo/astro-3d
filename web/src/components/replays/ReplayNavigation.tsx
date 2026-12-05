@@ -3,6 +3,7 @@ import Link from "next/link";
 const replays = [
     { id: "spica", href: "/sky-replays", label: "Spica graze" },
     { id: "jupiter", href: "/sky-replays/jupiter", label: "Jupiter through time" },
+    { id: "galileo", href: "/sky-replays/galileo", label: "Galileo’s Jupiter" },
     { id: "halley", href: "/sky-replays/halley", label: "Halley’s Comet" },
 ] as const;
 
