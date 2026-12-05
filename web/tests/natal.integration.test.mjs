@@ -31,6 +31,54 @@ function assertTimingChart(alternative, chart, scale) {
     }
 }
 
+async function findBirthplaces(query) {
+    const url = new URL("/api/birthplaces", origin);
+    url.searchParams.set("q", query);
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    return (await response.json()).places;
+}
+
+test("A qualified city supplies the coordinates and time zone for a natal chart", async () => {
+    const [city] = await findBirthplaces("Anaconda MT");
+    assert.match(city.label, /^Anaconda, .*Montana, United States$/);
+    assert.equal(city.timeZone, "America/Denver");
+    assert.ok(city.latitude > 46 && city.latitude < 47);
+    assert.ok(city.longitude < -112 && city.longitude > -113);
+    const resolved = await natalRequest("resolve-time", {
+        localTime: "2000-01-15T12:00",
+        timeZone: city.timeZone,
+    });
+    assert.deepEqual(resolved, { status: 200, response: { instant } });
+    const chart = await natalRequest("chart", {
+        instant: resolved.response.instant,
+        latitude: city.latitude,
+        longitude: city.longitude,
+        houseSystem: "placidus",
+        zodiac: "tropical",
+    });
+    assert.equal(chart.status, 200, JSON.stringify(chart.response));
+    assert.equal(chart.response.engineVersion, "0.29.1");
+});
+
+test("City lookup preserves ambiguous choices and accepts regional and alternate spellings", async () => {
+    const [springfields, ontario, london, saoPaulo, tokyo, missing] = await Promise.all([
+        findBirthplaces("Springfield"),
+        findBirthplaces("Toronto, ON"),
+        findBirthplaces("London, UK"),
+        findBirthplaces("Sao Paulo, Brazil"),
+        findBirthplaces("東京"),
+        findBirthplaces("NoSuchBirthplaceXyz"),
+    ]);
+    assert.ok(springfields.some(({ label, timeZone }) => label.includes("Massachusetts") && timeZone === "America/New_York"));
+    assert.ok(springfields.some(({ label, timeZone }) => label.includes("Illinois") && timeZone === "America/Chicago"));
+    assert.equal(ontario[0].timeZone, "America/Toronto");
+    assert.equal(london[0].timeZone, "Europe/London");
+    assert.match(saoPaulo[0].label, /^São Paulo,/);
+    assert.equal(tokyo[0].timeZone, "Asia/Tokyo");
+    assert.deepEqual(missing, []);
+});
+
 test("Birthplace time resolves to an explicit UTC instant", async () => {
     const input = { localTime: "2000-01-15T12:00", timeZone: "America/Denver" };
     assert.deepEqual(await natalRequest("resolve-time", input), {
