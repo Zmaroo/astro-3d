@@ -8,10 +8,10 @@ import { NATAL_SMALL_BODY_NAMES, selectedAsteroidNames, type NatalSmallBodyName 
 import { DERIVED_POINTS, selectedDerivedPoints, type DerivedPointId } from "@/lib/derivedPoints";
 import { FIXED_STAR_NAMES, selectedFixedStarNames, type FixedStarName } from "@/lib/fixedStars";
 import {
-    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, NATAL_OBSERVERS, POSITION_MODES,
+    ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, MAX_HISTORICAL_WINDOW_MINUTES, NATAL_OBSERVERS, POSITION_MODES,
     ZODIAC_MODES, appendNatalPoints, appendNatalPositionSettings, isEclipticFrame, isHistoricalCalendar,
     isHistoricalDateTime, isHistoricalDeltaTModel, isHistoricalScale, isHouseSystem, isLunarNodeModel,
-    isObserver, isPositionMode, isZodiacMode,
+    isObserver, isPositionMode, isZodiacMode, parseHistoricalTimeWindow,
     type BirthTimeChoice, type HistoricalCalendar, type HistoricalScale, type LunarNodeModel, type TimeOccurrence,
 } from "@/lib/natalChart";
 
@@ -44,6 +44,8 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [compareScale, setCompareScale] = useState<HistoricalScale | "">(
         isHistoricalScale(requestedComparisonScale) ? requestedComparisonScale : "",
     );
+    const [earlierMinutes, setEarlierMinutes] = useState(params.get("earlierMinutes") ?? "");
+    const [laterMinutes, setLaterMinutes] = useState(params.get("laterMinutes") ?? "");
     const requestedDeltaT = params.get("deltaT");
     const [deltaTModel, setDeltaTModel] = useState(isHistoricalDeltaTModel(requestedDeltaT) ? requestedDeltaT : "de441-adjusted");
     const requestedFrame = params.get("frame");
@@ -121,12 +123,18 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                 setError("Enter the alternate date and time in the same format as the primary reading.");
                 return;
             }
+            const window = parseHistoricalTimeWindow(earlierMinutes || null, laterMinutes || null);
+            if ((earlierMinutes || laterMinutes) && !window) {
+                setError("Enter at least one positive time window limit. Each side can be up to 720 minutes.");
+                return;
+            }
             setError("");
             openChart({
                 historical: dateTime,
                 calendar,
                 scale,
                 ...(alternate ? { compareHistorical: alternate, compareScale: compareScale || scale } : {}),
+                ...(window ? { earlierMinutes: String(window.earlierMinutes), laterMinutes: String(window.laterMinutes) } : {}),
             });
             return;
         }
@@ -294,6 +302,53 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                         <option value="">Same as primary reading</option>
                                         {HISTORICAL_TIME_SCALES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                                     </select>
+                                </div>
+                            </fieldset>
+                            <fieldset className="space-y-3 rounded border border-neutral-700 px-3 pb-3">
+                                <legend className="px-1 text-sm font-bold text-neutral-300">Historical time window (optional)</legend>
+                                <p id="historical-window-help" className="text-sm text-neutral-400">
+                                    Sample plausible times around the primary reading in its recorded time convention.
+                                    Use up to {MAX_HISTORICAL_WINDOW_MINUTES} minutes on either side. Leave both blank to skip.
+                                </p>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    <div>
+                                        <label htmlFor="historical-window-earlier" className={labelClass}>Minutes earlier</label>
+                                        <input
+                                            id="historical-window-earlier"
+                                            name="earlierMinutes"
+                                            type="number"
+                                            min="0"
+                                            max={MAX_HISTORICAL_WINDOW_MINUTES}
+                                            step="any"
+                                            placeholder="0"
+                                            aria-describedby="historical-window-help"
+                                            value={earlierMinutes}
+                                            onChange={(event) => {
+                                                setEarlierMinutes(event.target.value);
+                                                setError("");
+                                            }}
+                                            className={inputClass}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="historical-window-later" className={labelClass}>Minutes later</label>
+                                        <input
+                                            id="historical-window-later"
+                                            name="laterMinutes"
+                                            type="number"
+                                            min="0"
+                                            max={MAX_HISTORICAL_WINDOW_MINUTES}
+                                            step="any"
+                                            placeholder="0"
+                                            aria-describedby="historical-window-help"
+                                            value={laterMinutes}
+                                            onChange={(event) => {
+                                                setLaterMinutes(event.target.value);
+                                                setError("");
+                                            }}
+                                            className={inputClass}
+                                        />
+                                    </div>
                                 </div>
                             </fieldset>
                             <div>

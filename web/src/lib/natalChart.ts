@@ -190,6 +190,23 @@ export interface HistoricalTime {
 
 export type HistoricalRecordedTime = Pick<HistoricalTime, "dateTime" | "scale">;
 
+export const MAX_HISTORICAL_WINDOW_MINUTES = 720;
+
+export interface HistoricalTimeWindow {
+    earlierMinutes: number;
+    laterMinutes: number;
+}
+
+export function parseHistoricalTimeWindow(earlier: string | null, later: string | null): HistoricalTimeWindow | null {
+    if (earlier?.trim() === "" || later?.trim() === "") return null;
+    const earlierMinutes = Number(earlier ?? "0");
+    const laterMinutes = Number(later ?? "0");
+    const valid = [earlierMinutes, laterMinutes].every((minutes) => (
+        Number.isFinite(minutes) && minutes >= 0 && minutes <= MAX_HISTORICAL_WINDOW_MINUTES
+    ));
+    return valid && (earlierMinutes > 0 || laterMinutes > 0) ? { earlierMinutes, laterMinutes } : null;
+}
+
 interface HistoricalEpoch extends HistoricalTime {
     julianDate: number;
     fraction: number;
@@ -229,6 +246,11 @@ export type HistoricalTimingAlternative = {
     | { status: "unavailable"; code: string; message: string }
 );
 
+export interface HistoricalTimeWindowStudy extends HistoricalTimeWindow {
+    maxSampleSpacingSeconds: number;
+    samples: (HistoricalTimingAlternative & { offsetSeconds: number })[];
+}
+
 export type NatalChartResponse = NatalChartFields & (
     | {
         instant: string;
@@ -244,6 +266,7 @@ export type NatalChartResponse = NatalChartFields & (
         timingSensitivity?: {
             alternatives: HistoricalTimingAlternative[];
             recordedTime?: HistoricalTimingAlternative & { dateTime: string };
+            timeWindow?: HistoricalTimeWindowStudy;
         };
     }
 );
