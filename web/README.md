@@ -22,19 +22,29 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Natal charts
 
-From `web`, use Python 3.12 or newer and build the Chart Ephemeris v0.29.1 wheel from the pinned private repository revision. Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package. [Pinned Chart Ephemeris revision](https://github.com/Zmaroo/chart-ephemeris/tree/b750f418acca358bf6558ea2fffcf90f069b7f9a)
+From `web`, use Python 3.12 or newer and sign in to the GitHub CLI with access to the private Chart Ephemeris repository. Download the published v0.29.1 wheel and verify its checksum before installing. The wheel's SHA-256 is `7a1e87b04a98d942fac33d62f0c40b0a4cd08412339c5abd3268ad7e12404621`. [Chart Ephemeris v0.29.1 release](https://github.com/Zmaroo/chart-ephemeris/releases/tag/v0.29.1)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip wheel --no-deps --wheel-dir .venv/wheels \
-  'git+https://github.com/Zmaroo/chart-ephemeris.git@b750f418acca358bf6558ea2fffcf90f069b7f9a'
-.venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.29.1-py3-none-any.whl
+gh release download v0.29.1 --repo Zmaroo/chart-ephemeris --dir .venv/wheels --clobber \
+  --pattern 'chart_ephemeris-0.29.1-py3-none-any.whl*' &&
+  (cd .venv/wheels && shasum -a 256 -c chart_ephemeris-0.29.1-py3-none-any.whl.sha256) &&
+  .venv/bin/python -m pip install .venv/wheels/chart_ephemeris-0.29.1-py3-none-any.whl
+```
+
+If you already have a source-built v0.29.1 in this environment, add `--force-reinstall --no-deps` to the install command to switch to the verified wheel.
+
+Supply the project's pinned JPL DE440 kernel as a local file. Python needs access to the IANA time zone database, either from the host or through the `tzdata` package.
+
+```bash
 CHART_EPHEMERIS_KERNEL=/path/to/de440.bsp .venv/bin/python -m ephemeris_service.server
 ```
 
 Start Next.js in a second terminal and open [the local birth chart form](http://localhost:3000/chart). Next.js calls the Python service at `http://127.0.0.1:8765` by default. Set the server-side `CHART_EPHEMERIS_URL` to the service origin if it runs at a different address. The Python service accepts `CHART_EPHEMERIS_HOST` and `CHART_EPHEMERIS_PORT`.
 
-Enter the local birth time and the birthplace's IANA zone, such as `America/Denver`. The service asks for a choice when the local time occurs twice and reports skipped times. Shared links store the resolved UTC instant and use the birthplace zone for display. Legacy links open a prefilled form to resolve the birth instant. For modern UTC, the service uses the engine's pinned Skyfield leap-second table to obtain TT and the engine derives UT1. Before 1972, the app identifies its use of the resolved civil instant as an approximation to UT1. [Python zoneinfo](https://docs.python.org/3.14/library/zoneinfo.html) · [Skyfield time scales](https://rhodesmill.org/skyfield/time.html)
+Search for a **Birth city** and choose the intended match to fill its coordinates and IANA time zone. Add a state, province, or country when cities share a name. The search uses a bundled GeoNames catalog on the local Next.js server. Enter coordinates manually for an exact birth site or a place outside the catalog. [Place data and provenance](data/GEONAMES.md)
+
+Enter the local birth time. The service asks for a choice when the local time occurs twice and reports skipped times. Shared links store the resolved UTC instant and use the birthplace zone for display. Legacy links open a prefilled form to resolve the birth instant. For modern UTC, the service uses the engine's pinned Skyfield leap-second table to obtain TT and the engine derives UT1. Before 1972, the app identifies its use of the resolved civil instant as an approximation to UT1. [Python zoneinfo](https://docs.python.org/3.14/library/zoneinfo.html) · [Skyfield time scales](https://rhodesmill.org/skyfield/time.html)
 
 Choose **Tropical**, **Lahiri sidereal**, or **Fagan–Bradley sidereal** in the birth chart form. Shared links preserve the choice in `zodiac`. Links and API requests that omit it use Tropical. The chart API accepts `"tropical"`, `"lahiri"`, and `"fagan-bradley"`. The results include Pluto's placement and show the engine's `moonFraction` as the percentage of the Moon's visible disk illuminated at the birth instant.
 

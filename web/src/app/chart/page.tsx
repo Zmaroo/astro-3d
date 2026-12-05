@@ -4,6 +4,7 @@ import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { BirthplaceSearch } from "@/components/natal/BirthplaceSearch";
 import { NATAL_SMALL_BODY_NAMES, selectedAsteroidNames, type NatalSmallBodyName } from "@/lib/asteroids";
 import { DERIVED_POINTS, selectedDerivedPoints, type DerivedPointId } from "@/lib/derivedPoints";
 import { FIXED_STAR_NAMES, selectedFixedStarNames, type FixedStarName } from "@/lib/fixedStars";
@@ -52,6 +53,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
     const [eclipticFrame, setEclipticFrame] = useState(isEclipticFrame(requestedFrame) ? requestedFrame : "standard");
     const [lat, setLat] = useState(params.get("lat") ?? "");
     const [lon, setLon] = useState(params.get("lon") ?? "");
+    const [appliedPlace, setAppliedPlace] = useState("");
     const requestedHouse = params.get("house") ?? "";
     const [house, setHouse] = useState(isHouseSystem(requestedHouse) ? requestedHouse : "placidus");
     const requestedZodiac = params.get("zodiac");
@@ -203,6 +205,17 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                         <option value="historical">Historical date</option>
                     </select>
                 </div>
+
+                <BirthplaceSearch
+                    appliedLabel={appliedPlace}
+                    onSelect={(place) => {
+                        setLat(String(place.latitude));
+                        setLon(String(place.longitude));
+                        setTimeZone(place.timeZone);
+                        setAppliedPlace(place.label);
+                        clearTimeResolution();
+                    }}
+                />
 
                 {isHistorical ? (
                     <>
@@ -429,6 +442,7 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                                 }}
                                 onChange={(event) => {
                                     setTimeZone(event.target.value);
+                                    setAppliedPlace("");
                                     clearTimeResolution();
                                 }}
                                 className={inputClass}
@@ -476,7 +490,10 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                             step="any"
                             required
                             value={lat}
-                            onChange={(event) => setLat(event.target.value)}
+                            onChange={(event) => {
+                                setLat(event.target.value);
+                                setAppliedPlace("");
+                            }}
                             className={inputClass}
                         />
                     </div>
@@ -491,7 +508,10 @@ function BirthChartForm({ params }: { params: URLSearchParams }) {
                             step="any"
                             required
                             value={lon}
-                            onChange={(event) => setLon(event.target.value)}
+                            onChange={(event) => {
+                                setLon(event.target.value);
+                                setAppliedPlace("");
+                            }}
                             className={inputClass}
                         />
                     </div>
