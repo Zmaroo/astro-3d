@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { getZodiacSign, type AspectData, type ChartResult } from "@/lib/astrology";
+import { getZodiacSign, type ChartResult } from "@/lib/astrology";
+import { aspectKey, aspectLabel, chartPlacements } from "@/lib/historicalWindowTransitions";
 
 export interface TimingOutcome {
     label: string;
@@ -23,29 +24,6 @@ export function formatDifference(degrees: number) {
     if (degrees >= 0.01) return `${degrees.toFixed(3)}°`;
     const arcseconds = degrees * 3600;
     return arcseconds < 0.01 ? "<0.01″" : `${arcseconds.toFixed(2)}″`;
-}
-
-export function chartPlacements(chart: ChartResult) {
-    const placements = new Map<string, { sign: string; house?: number }>();
-    for (const point of chart.planets) placements.set(point.name, point);
-    if (chart.lunarNodes) {
-        placements.set("North Node", chart.lunarNodes.north);
-        placements.set("South Node", chart.lunarNodes.south);
-    }
-    for (const point of chart.asteroids ?? []) placements.set(point.name, point);
-    for (const point of chart.fixedStars ?? []) placements.set(point.name, point);
-    for (const point of chart.derivedPoints ?? []) placements.set(point.name, point);
-    placements.set("Ascendant", getZodiacSign(chart.ascendant));
-    placements.set("Midheaven", getZodiacSign(chart.midheaven));
-    return placements;
-}
-
-export function aspectKey({ planet1, planet2, type }: AspectData) {
-    return JSON.stringify([[planet1, planet2].sort(), type]);
-}
-
-export function aspectLabel({ planet1, planet2, type }: AspectData) {
-    return `${planet1} ${type} ${planet2}`;
 }
 
 export default function ChartTimingComparison({ current, alternative }: {

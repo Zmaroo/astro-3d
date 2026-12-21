@@ -11,7 +11,8 @@ import { getSignInterpretation, getPlanetInterpretation, getAspectInterpretation
 import {
     ECLIPTIC_FRAMES, HISTORICAL_DELTA_T_MODELS, HISTORICAL_TIME_SCALES, HOUSE_SYSTEMS, ZODIAC_MODES,
     UNCONFIRMED_NATAL_POSITION_SETTINGS, formatNatalPositionSettings, matchesNatalPositionSettings,
-    type HistoricalScale, type HistoricalTimingAlternative, type HouseSystem, type NatalApiError, type NatalChartResponse,
+    type HistoricalScale, type HistoricalTimeWindowInterval, type HistoricalTimingAlternative,
+    type HouseSystem, type NatalApiError, type NatalChartResponse,
 } from "@/lib/natalChart";
 import {
     chartResultLink, formatBirthTime, formatHistoricalBirthTime, houseComparisonLink, natalChartRequest,
@@ -63,6 +64,46 @@ function timeScaleLabel(scale: HistoricalScale) {
 function deltaTModelLabel(model: NatalChartResponse["deltaTModel"]) {
     if (model === "default") return "Engine default";
     return HISTORICAL_DELTA_T_MODELS.find(({ id }) => id === model)?.label;
+}
+
+function chartRequest(input: NatalChartInput) {
+    const { lunarNodes, asteroids, fixedStars, derivedPoints } = input;
+    return {
+        ...natalChartRequest(input),
+        lunarNodes,
+        ...(asteroids.length ? { asteroids } : {}),
+        ...(fixedStars.length ? { fixedStars } : {}),
+        ...(derivedPoints.length ? { derivedPoints } : {}),
+    };
+}
+
+async function refineTimeWindow(
+    input: NatalChartInput,
+    current: NatalChartResponse,
+    interval: HistoricalTimeWindowInterval,
+    signal: AbortSignal,
+) {
+    const response = await fetch("/api/natal/chart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...chartRequest(input), historicalTimeWindowRefinement: interval }),
+        signal,
+    });
+    const data: NatalChartResponse | NatalApiError = await response.json();
+    if ("code" in data) throw new Error(data.message);
+    if (data.engineVersion !== current.engineVersion || data.kernel?.sha256 !== current.kernel.sha256) {
+        throw new Error("The chart service changed. Reload the chart before sampling again.");
+    }
+    const refined = response.ok && data.historical && data.timingSensitivity?.timeWindow;
+    const { startOffsetSeconds, endOffsetSeconds } = interval;
+    if (!refined || !refined.samples.some(({ offsetSeconds }) => offsetSeconds === startOffsetSeconds)
+        || !refined.samples.some(({ offsetSeconds }) => offsetSeconds === endOffsetSeconds)
+        || !refined.samples.some(({ offsetSeconds }) => offsetSeconds > startOffsetSeconds && offsetSeconds < endOffsetSeconds)
+        || refined.samples.some(({ offsetSeconds }) => !Number.isFinite(offsetSeconds)
+            || offsetSeconds < startOffsetSeconds || offsetSeconds > endOffsetSeconds)) {
+        throw new Error("The chart service could not refine this interval. Restart it with the updated Astro-3D code.");
+    }
+    return refined;
 }
 
 function ChartLoading() {
@@ -122,7 +163,8 @@ function TimingDetails({ input, response, chart }: { input: NatalChartInput; res
             </dl>
             {"historical" in epoch && epoch.historicalTimeWindow && (
                 timeWindow ? (
-                    <ChartTimingWindow current={chart} study={timeWindow} selectedPoints={[
+                    <ChartTimingWindow current={chart} study={timeWindow}
+                        onRefine={(interval, signal) => refineTimeWindow(input, response, interval, signal)} selectedPoints={[
                         ...input.asteroids,
                         ...input.fixedStars,
                         ...DERIVED_POINTS.filter(({ id }) => input.derivedPoints.includes(id)).map(({ label }) => label),
@@ -250,13 +292,7 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
                 const result = await fetch("/api/natal/chart", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        ...natalChartRequest(input),
-                        lunarNodes, includeSpeeds: true,
-                        ...(asteroids.length ? { asteroids } : {}),
-                        ...(fixedStars.length ? { fixedStars } : {}),
-                        ...(derivedPoints.length ? { derivedPoints } : {}),
-                    }),
+                    body: JSON.stringify({ ...chartRequest(input), includeSpeeds: true }),
                     signal: controller.signal,
                 });
                 const data: NatalChartResponse | NatalApiError = await result.json();
@@ -300,7 +336,7 @@ function NatalChart({ input, editHref }: { input: NatalChartInput; editHref: str
         }
         void fetchChart();
         return () => controller.abort();
-    }, [input, epoch, zodiac, eclipticFrame, lunarNodes, asteroids, fixedStars, derivedPoints]);
+    }, [input, epoch, zodiac, eclipticFrame, lunarNodes]);
 
     const handleShare = async () => {
         try {
